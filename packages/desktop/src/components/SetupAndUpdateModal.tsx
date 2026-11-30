@@ -115,12 +115,6 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   const [selectedModel, setSelectedModel] = useState<string>(
     envInfo?.hardware?.recommendedModel || 'qwen2.5:7b'
   );
-  const [offlineDirInput, setOfflineDirInput] = useState<string>(
-    envInfo?.ollama?.offlineModelsDir || ''
-  );
-  const [manifestUrlInput, setManifestUrlInput] = useState<string>(
-    envInfo?.updateManifestUrl || ''
-  );
   const [actionMsg, setActionMsg] = useState<string>('');
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
 
@@ -129,12 +123,6 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
       setSelectedModel(envInfo.hardware.recommendedModel);
     } else if (envInfo?.activeModel?.id) {
       setSelectedModel(envInfo.activeModel.id);
-    }
-    if (envInfo?.ollama?.offlineModelsDir) {
-      setOfflineDirInput(envInfo.ollama.offlineModelsDir);
-    }
-    if (envInfo?.updateManifestUrl !== undefined) {
-      setManifestUrlInput(envInfo.updateManifestUrl);
     }
   }, [envInfo]);
 
@@ -195,34 +183,6 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
     });
     await onRefreshEnv();
     setActionMsg(`✅ 已切换当前推理模型为 ${modelId}`);
-  };
-
-  const handleBindOfflineDir = async () => {
-    setActionMsg('');
-    const res = await fetch('/api/system/set-offline-dir', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dir: offlineDirInput }),
-    });
-    const d = await res.json();
-    if (d.ok) {
-      setActionMsg(`✅ 已加载离线模型包：${d.offlineModelsDir}`);
-      await onRefreshEnv();
-    } else {
-      setActionMsg(`⚠️ ${d.error || '离线目录无效'}`);
-    }
-  };
-
-  const handleSaveUpdateUrl = async () => {
-    await fetch('/api/system/set-update-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: manifestUrlInput }),
-    });
-    setCheckingUpdate(true);
-    await onCheckUpdates();
-    setCheckingUpdate(false);
-    setActionMsg('✅ 已保存更新源并完成一次新版检测');
   };
 
   const handleSelfUpdateApp = async () => {
@@ -404,43 +364,26 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* 3. 离线模型包自动识别 */}
-          <div className="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <HardDrive className="w-4 h-4 text-indigo-400" />
-                离线模型包自动识别（免下载直接用）
-              </span>
-              {envInfo?.ollama?.offlineModelsDir ? (
-                <span className="text-[11px] text-emerald-400">
-                  已识别：{envInfo.ollama.offlineModelsDir}
-                </span>
-              ) : (
-                <span className="text-[11px] text-slate-500">
-                  把离线 models 文件夹放到软件同目录即可自动识别
-                </span>
-              )}
+          {/* 3. 若同目录存在离线模型包，仅显示自动识别状态提示 */}
+          {envInfo?.ollama?.offlineModelsDir && (
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-emerald-300">
+              <HardDrive className="w-4 h-4 shrink-0" />
+              <span>已自动识别同目录离线模型包：{envInfo.ollama.offlineModelsDir}（免下载直接使用）</span>
             </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={offlineDirInput}
-                onChange={(e) => setOfflineDirInput(e.target.value)}
-                placeholder="或手动粘贴离线模型包目录路径（内含 manifests 文件夹）"
-                className="flex-1 px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-mint-400"
-              />
-              <button
-                type="button"
-                onClick={handleBindOfflineDir}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white flex items-center gap-1"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                加载目录
-              </button>
+          )}
+
+          {/* 4. 浏览器插件安装 1 步引导（仅需操作一次） */}
+          <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-xl p-3.5 text-xs text-indigo-200 space-y-1">
+            <div className="font-bold text-white flex items-center gap-1.5">
+              <FolderOpen className="w-3.5 h-3.5 text-indigo-300" />
+              最后一步（首次使用操作一次）：加载 Chrome 浏览器插件
+            </div>
+            <div className="text-indigo-200/90 leading-relaxed">
+              打开 Chrome 浏览器地址栏输入 <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300">chrome://extensions/</code> → 打开右上角「开发者模式」→ 把安装包里的 <strong className="text-white">2-浏览器插件\RelayDesk-Chrome-Extension</strong> 文件夹拖进去即可。
             </div>
           </div>
 
-          {/* 4. 官方引擎安全补丁 & 软件自动更新 */}
+          {/* 5. 官方引擎安全补丁 & 软件自动更新 */}
           <div className="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
@@ -506,30 +449,9 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                     🚀 发现新版 v{updateInfo.app.latestVersion}，一键下载更新
                   </button>
                 ) : (
-                  <div className="text-[11px] text-slate-400">
-                    {updateInfo?.app?.manifestUrl
-                      ? '✓ 当前已是最新版本'
-                      : '可填写团队在线更新清单地址（version.json）'}
-                  </div>
+                  <div className="text-[11px] text-emerald-400">✓ 当前已是最新版本</div>
                 )}
               </div>
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={manifestUrlInput}
-                onChange={(e) => setManifestUrlInput(e.target.value)}
-                placeholder="团队在线更新地址 (例如 https://你的地址/version.json)"
-                className="flex-1 px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-mint-400"
-              />
-              <button
-                type="button"
-                onClick={handleSaveUpdateUrl}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white"
-              >
-                保存更新源
-              </button>
             </div>
           </div>
 
