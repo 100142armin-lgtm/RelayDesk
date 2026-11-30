@@ -46,7 +46,9 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
   useEffect(() => {
     setFormData(rule);
     setAccountDisplayName(account.displayName);
-  }, [rule, account]);
+    // 仅在切换账号时重置表单，避免后台每秒 STATE_SYNC 刷新覆盖正在输入的文字
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.routeKey]);
 
   const handleImportFromAccount = (sourceRouteKey: string) => {
     if (!sourceRouteKey || !allRules[sourceRouteKey]) return;
@@ -286,6 +288,8 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                 </label>
                 <textarea
                   rows={5}
+                  data-ms-editor="false"
+                  spellCheck={false}
                   value={formData.systemPrompt}
                   onChange={(e) =>
                     setFormData({ ...formData, systemPrompt: e.target.value })
