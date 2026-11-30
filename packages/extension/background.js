@@ -793,7 +793,7 @@ async function inPageDomExtractor(forceOpenUnread) {
         memoryUnreadChats: memoryUnreadChats.slice(0, 10),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.6.3',
+          extVersion: '0.6.4',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,

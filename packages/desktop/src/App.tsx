@@ -347,7 +347,7 @@ export const App: React.FC = () => {
                 RelayDesk
               </span>
               <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                v{envInfo?.appVersion || '0.6.3'}
+                v{envInfo?.appVersion || '0.6.4'}
               </span>
               <span
                 className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -1202,12 +1202,17 @@ export const App: React.FC = () => {
           rule={accountRules[editingRuleRouteKey]}
           allRules={accountRules}
           onSelectAccount={(newKey) => setEditingRuleRouteKey(newKey)}
-          onSave={(updatedRule, newDisplayName) => {
+          onSave={(updatedRule, newDisplayName, applyToAll) => {
             sendAction('SAVE_ACCOUNT_RULE', {
               rule: updatedRule,
               newDisplayName,
+              applyToAll: Boolean(applyToAll),
             });
-            showToast(`已保存【${newDisplayName}】的名称与独立聊天规则！`);
+            showToast(
+              applyToAll
+                ? `⚡ 已将此套规则一键同步到全部 ${Math.max(1, accounts.length)} 个账号！`
+                : `已保存【${newDisplayName}】的名称与独立聊天规则！`
+            );
           }}
           onClose={() => setEditingRuleRouteKey(null)}
         />

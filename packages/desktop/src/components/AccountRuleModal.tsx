@@ -22,7 +22,11 @@ interface AccountRuleModalProps {
   allAccounts: ConnectedAccount[];
   rule: AccountRuleConfig;
   allRules: Record<string, AccountRuleConfig>;
-  onSave: (updatedRule: AccountRuleConfig, newDisplayName: string) => void;
+  onSave: (
+    updatedRule: AccountRuleConfig,
+    newDisplayName: string,
+    applyToAll?: boolean
+  ) => void;
   onSelectAccount: (routeKey: string) => void;
   onClose: () => void;
 }
@@ -467,16 +471,16 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
           </div>
         </div>
 
-        {/* 底部保存栏 */}
-        <div className="bg-navy-800/90 border-t border-slate-700/70 px-6 py-4 flex items-center justify-between">
+        {/* 底部保存栏：支持单账号独立保存，也支持一键同步到全部已连接账号 */}
+        <div className="bg-navy-800/90 border-t border-slate-700/70 px-6 py-4 flex items-center justify-between gap-3">
           <span className="text-xs text-slate-400">
-            保存后将立即更新大表头名称与该账号的 AI 回复规则（自动持久化保存）
+            可选择仅对此账号生效，或一键同步应用到所有连接的账号
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-sm text-slate-300 hover:bg-slate-800 transition"
+              className="px-3.5 py-2 rounded-lg text-sm text-slate-300 hover:bg-slate-800 transition"
             >
               取消
             </button>
@@ -485,13 +489,28 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
               onClick={() => {
                 onSave(
                   formData,
-                  accountDisplayName.trim() || account.displayName
+                  accountDisplayName.trim() || account.displayName,
+                  false
+                );
+                onClose();
+              }}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition"
+            >
+              仅保存当前账号
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSave(
+                  formData,
+                  accountDisplayName.trim() || account.displayName,
+                  true
                 );
                 onClose();
               }}
               className="px-5 py-2 rounded-lg text-sm font-semibold bg-gradient-to-r from-mint-400 to-cyan-400 text-navy-950 hover:opacity-95 transition shadow-lg shadow-mint-400/20"
             >
-              保存名称与专属规则
+              ⚡ 保存并一键同步所有账号 ({Math.max(1, allAccounts.length)}个)
             </button>
           </div>
         </div>
