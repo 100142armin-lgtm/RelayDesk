@@ -1,0 +1,14 @@
+{
+  "name": "relaydesk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RelayDesk - Local Privacy-First AI Matrix Desk for WhatsApp & Facebook",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:desktop": "npm --workspace=packages/desktop run dev",
+    "build:shared": "npm --workspace=packages/shared run build",
+    "build:extension": "npm --workspace=packages/extension run build"
+  }
+}

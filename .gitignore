@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+*.log
+relaydesk-state.json
+*state*.json
+runtime/
+*.exe
+*.7z
+*.zip
+.DS_Store

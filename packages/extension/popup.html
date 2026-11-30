@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      body {
+        width: 310px;
+        margin: 0;
+        padding: 16px;
+        background: #0b132b;
+        color: #f1f5f9;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .logo {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+      }
+      .title {
+        font-size: 15px;
+        font-weight: 800;
+        color: #ffffff;
+      }
+      .subtitle {
+        font-size: 11px;
+        color: #94a3b8;
+      }
+      .status-box {
+        padding: 10px 12px;
+        border-radius: 10px;
+        margin-bottom: 12px;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .status-online {
+        background: rgba(16, 185, 129, 0.15);
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        color: #6ee7b7;
+      }
+      .status-offline {
+        background: rgba(244, 63, 94, 0.15);
+        border: 1px solid rgba(244, 63, 94, 0.4);
+        color: #fda4af;
+      }
+      .info-row {
+        font-size: 11px;
+        color: #cbd5e1;
+        background: #070c1c;
+        padding: 8px 10px;
+        border-radius: 8px;
+        margin-bottom: 10px;
+        line-height: 1.6;
+        border: 1px solid #1e293b;
+      }
+      .btn {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: none;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        margin-bottom: 8px;
+        transition: opacity 0.15s;
+      }
+      .btn:hover {
+        opacity: 0.92;
+      }
+      .btn-primary {
+        background: linear-gradient(90deg, #00f5d4, #38bdf8);
+        color: #070c1c;
+      }
+      .btn-secondary {
+        background: #1e293b;
+        color: #e2e8f0;
+        border: 1px solid #334155;
+      }
+      .tip {
+        font-size: 11px;
+        color: #64748b;
+        text-align: center;
+        margin-top: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <img src="icons/icon48.png" class="logo" alt="RelayDesk" />
+      <div>
+        <div class="title">RelayDesk 矩阵连接器</div>
+        <div id="versionSubtitle" class="subtitle">本地隐私 AI 实时通信插件 v0.6.2</div>
+      </div>
+    </div>
+
+    <div id="statusBox" class="status-box status-offline">
+      <span id="statusText">● 正在检测主软件连接...</span>
+    </div>
+
+    <div class="info-row">
+      <div>当前浏览器编号：<strong id="browserIdText">读取中...</strong></div>
+      <div>当前页面状态：<span id="tabStatusText">检测中...</span></div>
+    </div>
+
+    <button id="btnRegisterNow" class="btn btn-primary">
+      📡 立即将当前网页报到至主软件
+    </button>
+    <button id="btnTriggerLatest" class="btn btn-secondary">
+      ⚡ 抓取当前聊天最后一条消息送入 AI
+    </button>
+    <button id="btnReconnect" class="btn btn-secondary">
+      🔄 重新连接主软件 (端口 23333)
+    </button>
+
+    <div id="feedbackMsg" class="tip">打开 WhatsApp / FB 网页即可自动同步</div>
+    <script src="dist/popup.js"></script>
+  </body>
+</html>
