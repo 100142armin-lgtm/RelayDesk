@@ -283,19 +283,50 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  聊天风格与核心业务指令 (System Prompt)
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    聊天风格与核心业务指令 (System Prompt)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, systemPrompt: '' }))
+                      }
+                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
+                    >
+                      🗑️ 一键清空
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const clip = await navigator.clipboard.readText();
+                          if (clip) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              systemPrompt: clip,
+                            }));
+                          }
+                        } catch {}
+                      }}
+                      className="px-2 py-0.5 rounded bg-mint-400/15 hover:bg-mint-400/25 text-[11px] text-mint-300 border border-mint-400/30 transition"
+                    >
+                      📋 一键粘贴规则
+                    </button>
+                  </div>
+                </div>
                 <textarea
-                  rows={5}
+                  rows={6}
                   data-ms-editor="false"
                   spellCheck={false}
-                  value={formData.systemPrompt}
-                  onChange={(e) =>
-                    setFormData({ ...formData, systemPrompt: e.target.value })
-                  }
-                  placeholder="直接用中文写清楚该账号的身份、说话语气、推销目标和禁忌..."
-                  className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed"
+                  value={formData.systemPrompt || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({ ...prev, systemPrompt: val }));
+                  }}
+                  placeholder="直接用中文写清楚该账号的身份、说话语气、推销目标和禁忌（可点击右上角【一键清空】或【一键粘贴规则】）..."
+                  className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed select-text"
                 />
               </div>
             </div>
@@ -307,21 +338,38 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                   <BookOpen className="w-3.5 h-3.5 text-mint-400" />
                   该账号专属产品知识库 / 报价单
                 </span>
-                <span className="text-[11px] text-mint-400 font-normal">
-                  AI 回复时将自动引用此内容
-                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const clip = await navigator.clipboard.readText();
+                      if (clip) {
+                        setFormData((prev) => ({
+                          ...prev,
+                          knowledgeBaseText: clip,
+                        }));
+                      }
+                    } catch {}
+                  }}
+                  className="px-2 py-0.5 rounded bg-mint-400/15 hover:bg-mint-400/25 text-[11px] text-mint-300 border border-mint-400/30 transition font-normal"
+                >
+                  📋 一键粘贴知识库
+                </button>
               </label>
               <textarea
                 rows={8}
-                value={formData.knowledgeBaseText}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    knowledgeBaseText: e.target.value,
-                  })
-                }
+                data-ms-editor="false"
+                spellCheck={false}
+                value={formData.knowledgeBaseText || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFormData((prev) => ({
+                    ...prev,
+                    knowledgeBaseText: val,
+                  }));
+                }}
                 placeholder="粘贴该账号对应的价格表、运费时效、折扣码、常见问答..."
-                className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed font-mono"
+                className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed font-mono select-text"
               />
             </div>
           </div>
