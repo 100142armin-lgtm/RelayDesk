@@ -378,7 +378,97 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
             </div>
           </div>
 
-          {/* 4. 拟人防封节奏 & 自动兜底红线 */}
+          {/* 4. 拟人防封节奏 & 跨天上下文记忆深度 & 自动兜底红线 */}
+          <div className="bg-navy-950/70 border border-indigo-500/30 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-indigo-200">
+                <Globe className="w-4 h-4 text-indigo-400" />
+                跨天上下文记忆扫描范围（自动记住聊过的国家/时间/问题，不再重复提问）
+              </div>
+              <span className="text-[11px] text-indigo-300/80">
+                可自由按天数或对话条数设定扫描深度
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-slate-300 mb-1.5">
+                  扫描时间范围（跨天记忆天数）
+                </label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[
+                    { val: 1, label: '1天内' },
+                    { val: 2, label: '2天内' },
+                    { val: 3, label: '3天内' },
+                    { val: 7, label: '7天内' },
+                    { val: 0, label: '不限天数' },
+                  ].map((opt) => {
+                    const cur =
+                      formData.contextScanDays !== undefined
+                        ? formData.contextScanDays
+                        : 3;
+                    const active = cur === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            contextScanDays: opt.val,
+                          }))
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition ${
+                          active
+                            ? 'bg-mint-400 text-navy-950 border-mint-400 font-bold'
+                            : 'bg-navy-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1.5">
+                  扫描历史对话条数上限
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { val: 30, label: '30条对话' },
+                    { val: 50, label: '50条对话' },
+                    { val: 80, label: '80条(推荐)' },
+                    { val: 150, label: '150条对话' },
+                  ].map((opt) => {
+                    const cur = formData.contextMaxMessages || 80;
+                    const active = cur === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            contextMaxMessages: opt.val,
+                          }))
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition ${
+                          active
+                            ? 'bg-mint-400 text-navy-950 border-mint-400 font-bold'
+                            : 'bg-navy-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-800">
             <div className="bg-navy-950/70 border border-slate-800 rounded-xl p-4 space-y-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">

@@ -98,8 +98,11 @@ function detectPlatformFromTab(tab) {
  * 每次由 background.js 通过 chrome.scripting.executeScript 直接调用并拿回返回值，
  * 100% 免刷新网页、永不发生 Extension context invalidated 断联！
  */
-async function inPageDomExtractor(forceOpenUnread) {
+async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessages = 80) {
   try {
+    const maxMsgsLimit = Math.max(10, Math.min(250, Number(scanMaxMessages) || 80));
+    const maxDaysNum = scanMaxDays !== undefined ? Number(scanMaxDays) : 3;
+    const minMsgEpochSec = maxDaysNum > 0 ? Math.floor((Date.now() - maxDaysNum * 86400 * 1000) / 1000) : 0;
     // 终止未刷新页面内残留的旧版 content.js 定时器，防止争抢 23333 指令队列
     window.__RELAYDESK_ACTIVE_GEN__ = 999999999;
 
@@ -541,7 +544,7 @@ async function inPageDomExtractor(forceOpenUnread) {
             customerName,
             text: lastSenderIsCustomer ? lastTurn.text : '',
             recentCustomerBatch: latestCustomerBatch.slice(-5),
-            chatHistory: rawTurns.slice(-80),
+            chatHistory: rawTurns.slice(-maxMsgsLimit),
             lastSenderIsCustomer,
           },
         };
@@ -714,8 +717,11 @@ async function inPageDomExtractor(forceOpenUnread) {
             const msgModels = chat.msgs?.getModelsArray?.() || [];
             const rawTurns = [];
 
-            for (const m of msgModels.slice(-120)) {
+            for (const m of msgModels.slice(-Math.max(120, maxMsgsLimit * 2))) {
               if (!m) continue;
+              if (minMsgEpochSec > 0 && Number(m.t || 0) > 0 && Number(m.t) < minMsgEpochSec) {
+                continue;
+              }
               if (
                 m.type === 'e2e_notification' ||
                 m.type === 'notification_template' ||
@@ -771,7 +777,7 @@ async function inPageDomExtractor(forceOpenUnread) {
               t: Number(chat.t || 0),
               text: lastTurn.text,
               recentCustomerBatch: latestCustomerBatch.slice(-5),
-              chatHistory: rawTurns.slice(-80),
+              chatHistory: rawTurns.slice(-maxMsgsLimit),
               lastSenderIsCustomer: true,
             });
           }
@@ -793,7 +799,7 @@ async function inPageDomExtractor(forceOpenUnread) {
         memoryUnreadChats: memoryUnreadChats.slice(0, 10),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.6.5',
+          extVersion: '0.6.6',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -944,7 +950,7 @@ async function inPageDomExtractor(forceOpenUnread) {
         customerName,
         text: lastSenderIsCustomer ? lastTurn.text : '',
         recentCustomerBatch: latestCustomerBatch.slice(-5),
-        chatHistory: rawTurns.slice(-80),
+        chatHistory: rawTurns.slice(-maxMsgsLimit),
         lastSenderIsCustomer,
       },
       sidebarUnreplied: [],
@@ -1192,6 +1198,7 @@ async function inPageSendReply(replyText, targetCustomerName, targetWid) {
 
 const sendDebugLogs = [];
 const pendingSendCooldownMap = new Map();
+const routeScanConfigMap = new Map();
 function pushSendDebugLog(entry) {
   sendDebugLogs.push({ ts: Date.now(), ...entry });
   if (sendDebugLogs.length > 10) sendDebugLogs.shift();
@@ -1291,13 +1298,14 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
 
     const execWorld = info.platform === 'whatsapp' ? 'MAIN' : 'ISOLATED';
 
+    const scanCfg = routeScanConfigMap.get(rKey) || { maxDays: 3, maxMessages: 80 };
     let extracted = null;
     try {
       const results = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: execWorld,
         func: inPageDomExtractor,
-        args: [isManualForceScan],
+        args: [isManualForceScan, scanCfg.maxDays, scanCfg.maxMessages],
       });
       extracted = results?.[0]?.result || null;
     } catch (e) {
@@ -1439,6 +1447,11 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
     if (res.ok) {
       const data = await res.json();
       updateBadge(true);
+      if (data.routeScanConfigs && typeof data.routeScanConfigs === 'object') {
+        for (const [rk, cfg] of Object.entries(data.routeScanConfigs)) {
+          routeScanConfigMap.set(rk, cfg);
+        }
+      }
       if (Array.isArray(data.commands)) {
         for (const cmd of data.commands) {
           executeCommandOnTab(cmd);

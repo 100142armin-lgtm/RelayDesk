@@ -41,6 +41,10 @@ export interface AccountRuleConfig {
   handoffOnMedia: boolean;
   /** 是否在工作台显示操作员母语翻译 */
   operatorTranslationLang: string;
+  /** 跨天上下文记忆扫描天数（0 表示不限天数，例如 1 / 2 / 3 / 7 天） */
+  contextScanDays?: number;
+  /** 单次扫描与记忆提取的最大历史对话条数（例如 30 / 50 / 80 / 150 条） */
+  contextMaxMessages?: number;
 }
 
 /** 标准化聊天消息 */
