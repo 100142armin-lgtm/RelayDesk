@@ -541,7 +541,7 @@ async function inPageDomExtractor(forceOpenUnread) {
             customerName,
             text: lastSenderIsCustomer ? lastTurn.text : '',
             recentCustomerBatch: latestCustomerBatch.slice(-5),
-            chatHistory: rawTurns.slice(-12),
+            chatHistory: rawTurns.slice(-80),
             lastSenderIsCustomer,
           },
         };
@@ -714,7 +714,7 @@ async function inPageDomExtractor(forceOpenUnread) {
             const msgModels = chat.msgs?.getModelsArray?.() || [];
             const rawTurns = [];
 
-            for (const m of msgModels.slice(-20)) {
+            for (const m of msgModels.slice(-120)) {
               if (!m) continue;
               if (
                 m.type === 'e2e_notification' ||
@@ -771,7 +771,7 @@ async function inPageDomExtractor(forceOpenUnread) {
               t: Number(chat.t || 0),
               text: lastTurn.text,
               recentCustomerBatch: latestCustomerBatch.slice(-5),
-              chatHistory: rawTurns.slice(-12),
+              chatHistory: rawTurns.slice(-80),
               lastSenderIsCustomer: true,
             });
           }
@@ -793,7 +793,7 @@ async function inPageDomExtractor(forceOpenUnread) {
         memoryUnreadChats: memoryUnreadChats.slice(0, 10),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.6.4',
+          extVersion: '0.6.5',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -944,7 +944,7 @@ async function inPageDomExtractor(forceOpenUnread) {
         customerName,
         text: lastSenderIsCustomer ? lastTurn.text : '',
         recentCustomerBatch: latestCustomerBatch.slice(-5),
-        chatHistory: rawTurns.slice(-12),
+        chatHistory: rawTurns.slice(-80),
         lastSenderIsCustomer,
       },
       sidebarUnreplied: [],
@@ -1191,6 +1191,7 @@ async function inPageSendReply(replyText, targetCustomerName, targetWid) {
 }
 
 const sendDebugLogs = [];
+const pendingSendCooldownMap = new Map();
 function pushSendDebugLog(entry) {
   sendDebugLogs.push({ ts: Date.now(), ...entry });
   if (sendDebugLogs.length > 10) sendDebugLogs.shift();
@@ -1221,6 +1222,10 @@ function executeCommandOnTab(cmd) {
       routePlatformMap.get(rKey) === 'whatsapp' ? 'MAIN' : 'ISOLATED';
 
     if (targetTabId !== undefined) {
+      pendingSendCooldownMap.set(
+        `${rKey}::${targetCustomerName}`,
+        Date.now() + delayMs + 12000
+      );
       const prev = tabSendQueueMap.get(targetTabId) || Promise.resolve();
       const next = prev
         .catch(() => {})
@@ -1331,6 +1336,9 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
           customerWidMap.set(`${rKey}::${item.customerId}`, item.chatWid);
         }
         const sigKey = `${rKey}::${item.customerId}`;
+        if ((pendingSendCooldownMap.get(sigKey) || 0) > Date.now()) {
+          continue;
+        }
         const histSig = Array.isArray(item.chatHistory)
           ? item.chatHistory
               .slice(-3)
@@ -1367,6 +1375,9 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
     ) {
       if (openChat.lastSenderIsCustomer && openChat.text) {
         const sigKey = `${rKey}::${openChat.customerId}`;
+        if ((pendingSendCooldownMap.get(sigKey) || 0) > Date.now()) {
+          continue;
+        }
         const histSig = Array.isArray(openChat.chatHistory)
           ? openChat.chatHistory
               .slice(-3)
