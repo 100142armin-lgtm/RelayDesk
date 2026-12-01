@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ConnectedAccount,
   AccountRuleConfig,
@@ -37,6 +38,44 @@ const PRESET_COLORS = [
 
 const PRESET_ICONS = ['👀', '🤖', '❄️', '📁', '⭐', '🔥', '💬', '🎯', '📌', '🚫'];
 
+interface AnchorBox {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+function calcFloatingStyle(
+  anchor: AnchorBox,
+  menuWidth: number,
+  estimatedHeight: number
+): React.CSSProperties {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(8, Math.min(vw - menuWidth - 8, anchor.right - menuWidth));
+  const spaceBelow = vh - anchor.bottom - 12;
+  const spaceAbove = anchor.top - 12;
+
+  if (spaceBelow >= Math.min(estimatedHeight, 260) || spaceBelow >= spaceAbove) {
+    return {
+      position: 'fixed',
+      left,
+      top: anchor.bottom + 6,
+      width: menuWidth,
+      maxHeight: Math.max(180, spaceBelow),
+      overflowY: 'auto',
+    };
+  }
+  return {
+    position: 'fixed',
+    left,
+    bottom: vh - anchor.top + 6,
+    width: menuWidth,
+    maxHeight: Math.max(180, spaceAbove),
+    overflowY: 'auto',
+  };
+}
+
 interface Props {
   accounts: ConnectedAccount[];
   accountRules: Record<string, AccountRuleConfig>;
@@ -72,11 +111,20 @@ export const FolderSidebar: React.FC<Props> = ({
     'folder-ai-default': true,
   });
   const [checkedConvIds, setCheckedConvIds] = useState<Set<string>>(new Set());
-  const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
-  const [openMenuThreadId, setOpenMenuThreadId] = useState<string | null>(null);
-  const [showIoMenu, setShowIoMenu] = useState<boolean>(false);
-  const [showBatchMoveMenu, setShowBatchMoveMenu] = useState<boolean>(false);
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
+
+  // 顶层 Portal 悬浮菜单锚点状态（彻底脱离卡片 overflow 裁切与层级遮挡）
+  const [folderMenuState, setFolderMenuState] = useState<{
+    folderId: string;
+    anchor: AnchorBox;
+  } | null>(null);
+  const [threadMenuState, setThreadMenuState] = useState<{
+    threadId: string;
+    folderId: string;
+    anchor: AnchorBox;
+  } | null>(null);
+  const [ioMenuAnchor, setIoMenuAnchor] = useState<AnchorBox | null>(null);
+  const [batchMoveAnchor, setBatchMoveAnchor] = useState<AnchorBox | null>(null);
 
   // 弹窗状态
   const [folderDialog, setFolderDialog] = useState<{
@@ -98,19 +146,18 @@ export const FolderSidebar: React.FC<Props> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 点击空白处关闭悬浮菜单
-  useEffect(() => {
-    const closeMenus = () => {
-      setOpenMenuFolderId(null);
-      setOpenMenuThreadId(null);
-      setShowIoMenu(false);
-      setShowBatchMoveMenu(false);
-    };
-    window.addEventListener('click', closeMenus);
-    return () => window.removeEventListener('click', closeMenus);
-  }, []);
+  const closeAllMenus = () => {
+    setFolderMenuState(null);
+    setThreadMenuState(null);
+    setIoMenuAnchor(null);
+    setBatchMoveAnchor(null);
+  };
 
-  // 聚焦 WhatsApp 账号展示（底层兼容其他账号不丢失）
+  const getAnchorFromEl = (el: HTMLElement): AnchorBox => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+  };
+
   const waAccounts = useMemo(
     () => accounts.filter((a) => a.platform === 'whatsapp' || accounts.length <= 2),
     [accounts]
@@ -121,7 +168,6 @@ export const FolderSidebar: React.FC<Props> = ({
     [folders]
   );
 
-  // 按账号筛选后的会话映射至各文件夹
   const visibleThreads = useMemo(() => {
     return threads.filter((t) => {
       if (accountFilter !== 'all' && t.routeKey !== accountFilter) return false;
@@ -291,9 +337,27 @@ export const FolderSidebar: React.FC<Props> = ({
     }
   };
 
+  const activeMenuFolder = folderMenuState
+    ? folders.find((f) => f.id === folderMenuState.folderId) || null
+    : null;
+  const activeMenuFolderThreads = activeMenuFolder
+    ? threadsByFolder[activeMenuFolder.id] || []
+    : [];
+  const activeMenuFolderUnread = activeMenuFolderThreads.filter(
+    (t) => (t.unreadCount || 0) > 0
+  );
+
+  const activeMenuThread = threadMenuState
+    ? threads.find((t) => t.conversationId === threadMenuState.threadId) || null
+    : null;
+
+  const anyFloatingOpen = Boolean(
+    folderMenuState || threadMenuState || ioMenuAnchor || batchMoveAnchor
+  );
+
   return (
     <aside className="w-[360px] xl:w-[395px] bg-navy-900/80 border-r border-slate-800 flex flex-col shrink-0 select-none">
-      {/* 1. 顶部精简 WhatsApp 在线账号区（可折叠） */}
+      {/* 1. 顶部精简 WhatsApp 在线账号区 */}
       <div className="px-3 py-2.5 border-b border-slate-800 bg-navy-900/95">
         <div className="flex items-center justify-between">
           <button
@@ -400,8 +464,8 @@ export const FolderSidebar: React.FC<Props> = ({
         )}
       </div>
 
-      {/* 2. 分类文件夹工具栏（新建分类 + 巧妙收纳的导入/导出按钮） */}
-      <div className="px-3 py-2 border-b border-slate-800 bg-navy-950/60 flex items-center justify-between gap-2 relative">
+      {/* 2. 分类文件夹工具栏 */}
+      <div className="px-3 py-2 border-b border-slate-800 bg-navy-950/60 flex items-center justify-between gap-2">
         <span className="text-xs font-bold text-slate-200">
           客户分类文件夹 ({folders.length})
         </span>
@@ -425,119 +489,55 @@ export const FolderSidebar: React.FC<Props> = ({
             新建分类
           </button>
 
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setShowIoMenu(!showIoMenu)}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 transition"
-              title="导入或导出分类方案"
-            >
-              <Download className="w-3 h-3 text-mint-400" />
-              导入/导出
-            </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (ioMenuAnchor) setIoMenuAnchor(null);
+              else {
+                closeAllMenus();
+                setIoMenuAnchor(getAnchorFromEl(e.currentTarget));
+              }
+            }}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1 transition"
+            title="导入或导出分类方案"
+          >
+            <Download className="w-3 h-3 text-mint-400" />
+            导入/导出
+          </button>
 
-            {showIoMenu && (
-              <div className="absolute right-0 top-8 z-40 w-56 rounded-xl bg-navy-900 border border-slate-700 shadow-2xl py-1.5 text-xs text-slate-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowIoMenu(false);
-                    void handleDownloadFoldersBundle(false);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2"
-                >
-                  <Download className="w-3.5 h-3.5 text-mint-400" />
-                  <div>
-                    <div className="font-semibold text-white">导出分类结构模板</div>
-                    <div className="text-[10px] text-slate-400">不含客户隐私，适合发给同事复用</div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowIoMenu(false);
-                    void handleDownloadFoldersBundle(true);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2"
-                >
-                  <Download className="w-3.5 h-3.5 text-amber-400" />
-                  <div>
-                    <div className="font-semibold text-white">导出完整备份（含客户）</div>
-                    <div className="text-[10px] text-slate-400">含分类结构、客户归属与历史记录</div>
-                  </div>
-                </button>
-                <div className="my-1 border-t border-slate-800" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowIoMenu(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2 text-mint-300 font-semibold"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  导入分类方案 (.json)...
-                </button>
-              </div>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportFileSelected}
-              className="hidden"
-            />
-          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportFileSelected}
+            className="hidden"
+          />
         </div>
       </div>
 
       {/* 3. 多选客户浮动批量操作条 */}
       {checkedConvIds.size > 0 && (
-        <div
-          className="px-3 py-2 bg-mint-400/15 border-b border-mint-400/40 flex items-center justify-between gap-1.5 text-xs relative"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="px-3 py-2 bg-mint-400/15 border-b border-mint-400/40 flex items-center justify-between gap-1.5 text-xs">
           <span className="font-bold text-mint-300">
             已勾选 {checkedConvIds.size} 人
           </span>
           <div className="flex items-center gap-1">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowBatchMoveMenu(!showBatchMoveMenu)}
-                className="px-2 py-1 rounded bg-mint-400 text-navy-950 font-bold text-[11px] flex items-center gap-1"
-              >
-                <FolderInput className="w-3 h-3" />
-                移至夹子 ▾
-              </button>
-              {showBatchMoveMenu && (
-                <div className="absolute right-0 top-7 z-40 w-48 rounded-xl bg-navy-900 border border-slate-700 shadow-2xl py-1 max-h-64 overflow-y-auto">
-                  {folders.map((tf) => (
-                    <button
-                      key={tf.id}
-                      type="button"
-                      onClick={() => {
-                        sendAction('MOVE_THREADS_TO_FOLDER', {
-                          conversationIds: Array.from(checkedConvIds),
-                          targetFolderId: tf.id,
-                        });
-                        setCheckedConvIds(new Set());
-                        setShowBatchMoveMenu(false);
-                      }}
-                      className="w-full px-3 py-1.5 text-left text-xs text-slate-100 hover:bg-slate-800 flex items-center gap-2"
-                    >
-                      <span>{tf.icon}</span>
-                      <span className="truncate flex-1">{tf.name}</span>
-                      {tf.category === 'ai_reception' && (
-                        <span className="text-[9px] px-1 rounded bg-emerald-500/20 text-emerald-300">
-                          AI
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (batchMoveAnchor) setBatchMoveAnchor(null);
+                else {
+                  closeAllMenus();
+                  setBatchMoveAnchor(getAnchorFromEl(e.currentTarget));
+                }
+              }}
+              className="px-2 py-1 rounded bg-mint-400 text-navy-950 font-bold text-[11px] flex items-center gap-1"
+            >
+              <FolderInput className="w-3 h-3" />
+              移至夹子 ▾
+            </button>
             <button
               type="button"
               onClick={() => copyCheckedGlobal('phone')}
@@ -566,7 +566,7 @@ export const FolderSidebar: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4. 文件夹列表（还原折叠态与展开态） */}
+      {/* 4. 文件夹列表（折叠态与展开态） */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
         {folders.map((folder) => {
           const list = threadsByFolder[folder.id] || [];
@@ -583,7 +583,7 @@ export const FolderSidebar: React.FC<Props> = ({
               key={folder.id}
               className="rounded-xl overflow-hidden border border-slate-800/90 bg-navy-950/70 shadow-sm"
             >
-              {/* 文件夹头部条 */}
+              {/* 文件夹头部条（无 filter 干扰图层，菜单通过 Portal 挂载到顶层 body） */}
               <div
                 onClick={() =>
                   setExpandedFolders((prev) => ({
@@ -595,9 +595,8 @@ export const FolderSidebar: React.FC<Props> = ({
                   backgroundColor: `${folder.color}22`,
                   borderLeft: `4px solid ${folder.color}`,
                 }}
-                className="px-2.5 py-2.5 cursor-pointer hover:brightness-110 transition flex items-center justify-between gap-2 relative"
+                className="px-2.5 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
               >
-                {/* 左侧：自定义图标 + 红色未读角标 + 文件夹名 + 最新消息预览 */}
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <div className="relative w-9 h-9 rounded-xl bg-navy-950/80 border border-white/10 flex items-center justify-center text-lg shrink-0">
                     <span>{folder.icon || '📁'}</span>
@@ -645,7 +644,7 @@ export const FolderSidebar: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* 右侧：成员数 + 时间 + 勾选/未读角标 + ... 完整菜单按钮 */}
+                {/* 右侧：成员数 + 勾选/未读角标 + ... 按钮 */}
                 <div
                   className="flex items-center gap-1.5 shrink-0"
                   onClick={(e) => e.stopPropagation()}
@@ -662,7 +661,6 @@ export const FolderSidebar: React.FC<Props> = ({
                   <div className="flex flex-col gap-1 items-end">
                     <span
                       onClick={() => {
-                        // 一键全选/取消全选本夹客户
                         setCheckedConvIds((prev) => {
                           const next = new Set(prev);
                           const allChecked =
@@ -693,214 +691,33 @@ export const FolderSidebar: React.FC<Props> = ({
                     </span>
                   </div>
 
-                  {/* 文件夹 ... 下拉菜单（完整 13 项） */}
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOpenMenuFolderId(
-                          openMenuFolderId === folder.id ? null : folder.id
-                        )
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (folderMenuState?.folderId === folder.id) {
+                        setFolderMenuState(null);
+                      } else {
+                        closeAllMenus();
+                        setFolderMenuState({
+                          folderId: folder.id,
+                          anchor: getAnchorFromEl(e.currentTarget),
+                        });
                       }
-                      className="w-7 h-7 rounded-full bg-navy-950/90 hover:bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-200 shadow"
-                      title="文件夹操作菜单"
-                    >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </button>
-
-                    {openMenuFolderId === folder.id && (
-                      <div className="absolute right-0 top-8 z-50 w-44 rounded-xl bg-white text-slate-800 shadow-2xl border border-slate-200 py-1.5 text-xs font-medium">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            setFolderDialog({
-                              mode: 'edit',
-                              folderId: folder.id,
-                              name: folder.name,
-                              category: folder.category,
-                              color: folder.color,
-                              icon: folder.icon,
-                              customSystemPrompt: folder.customSystemPrompt || '',
-                            });
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          编辑名字
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            setColorPickerFolder(folder);
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          更改颜色
-                        </button>
-
-                        <div className="my-1 border-t border-slate-200" />
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            setAddMembersFolder(folder);
-                            setAddMembersText('');
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          添加成员
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            if (unreadMembers.length === 0) {
-                              showToast('当前分类夹没有未读客户');
-                              return;
-                            }
-                            setCheckedConvIds((prev) => {
-                              const next = new Set(prev);
-                              unreadMembers.forEach((t) => next.add(t.conversationId));
-                              return next;
-                            });
-                            setExpandedFolders((prev) => ({
-                              ...prev,
-                              [folder.id]: true,
-                            }));
-                            showToast(`已勾选本夹 ${unreadMembers.length} 位未读客户`);
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          选择未读成员
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            if (checkedConvIds.size === 0) {
-                              showToast('请先在其他文件夹勾选需要移入的客户，再点此【移入成员】');
-                              return;
-                            }
-                            sendAction('MOVE_THREADS_TO_FOLDER', {
-                              conversationIds: Array.from(checkedConvIds),
-                              targetFolderId: folder.id,
-                            });
-                            setCheckedConvIds(new Set());
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center justify-between"
-                        >
-                          <span>移入成员</span>
-                          {checkedConvIds.size > 0 && (
-                            <span className="px-1.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">
-                              {checkedConvIds.size}人
-                            </span>
-                          )}
-                        </button>
-
-                        <div className="my-1 border-t border-slate-200" />
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            setFolderDialog({
-                              mode: 'create',
-                              name: '',
-                              category: 'normal',
-                              color: '#60a5fa',
-                              icon: '❄️',
-                              customSystemPrompt: '',
-                            });
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          添加分类
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            setBatchNamesText('');
-                            setBatchCreateOpen(true);
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          批量创建分类
-                        </button>
-                        <button
-                          type="button"
-                          disabled={folder.category === 'default'}
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            sendAction('CLEAR_FOLDER', { id: folder.id });
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40"
-                        >
-                          清空分类
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            sendAction('DELETE_EMPTY_FOLDERS');
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          删除空的分类
-                        </button>
-                        <button
-                          type="button"
-                          disabled={folder.category === 'default' || folder.builtIn}
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            sendAction('DELETE_FOLDER', { id: folder.id });
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 disabled:opacity-40"
-                        >
-                          删除分类
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            exportSingleFolderCsv(folder);
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          导出分类
-                        </button>
-
-                        <div className="my-1 border-t border-slate-200" />
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            copyItemsForFolder(folder.id, 'phone');
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          复制客户号码
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenMenuFolderId(null);
-                            copyItemsForFolder(folder.id, 'id');
-                          }}
-                          className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100"
-                        >
-                          复制ID
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                    }}
+                    className={`w-7 h-7 rounded-full border flex items-center justify-center shadow transition ${
+                      folderMenuState?.folderId === folder.id
+                        ? 'bg-mint-400 text-navy-950 border-mint-300'
+                        : 'bg-navy-950/90 hover:bg-slate-800 border-slate-700 text-slate-200'
+                    }`}
+                    title="文件夹操作菜单"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
 
-              {/* 展开态：客户号码 + 头像 + 未读绿点 + 勾选与行菜单 */}
+              {/* 展开态：客户行 */}
               {isExpanded && (
                 <div className="divide-y divide-slate-800/60 bg-navy-950/90">
                   {list.length === 0 ? (
@@ -930,13 +747,12 @@ export const FolderSidebar: React.FC<Props> = ({
                               });
                             }
                           }}
-                          className={`px-3 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer transition relative ${
+                          className={`px-3 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
                             isSelected
                               ? 'bg-mint-400/15 border-l-2 border-mint-400'
                               : 'hover:bg-slate-900/90'
                           }`}
                         >
-                          {/* 客户真实头像 */}
                           <div className="w-10 h-10 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
                             {showAvatar ? (
                               <img
@@ -954,7 +770,6 @@ export const FolderSidebar: React.FC<Props> = ({
                             )}
                           </div>
 
-                          {/* 号码 + 备注/最新消息 */}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
                               <span className="font-bold text-xs text-white truncate font-mono">
@@ -979,7 +794,6 @@ export const FolderSidebar: React.FC<Props> = ({
                             </div>
                           </div>
 
-                          {/* 右侧：勾选框 + 单客户快捷菜单 */}
                           <div
                             className="flex items-center gap-1 shrink-0"
                             onClick={(e) => e.stopPropagation()}
@@ -991,75 +805,26 @@ export const FolderSidebar: React.FC<Props> = ({
                               className="w-4 h-4 rounded accent-mint-400 cursor-pointer"
                               title="勾选客户进行批量移动或批量复制"
                             />
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenMenuThreadId(
-                                    openMenuThreadId === thread.conversationId
-                                      ? null
-                                      : thread.conversationId
-                                  )
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (threadMenuState?.threadId === thread.conversationId) {
+                                  setThreadMenuState(null);
+                                } else {
+                                  closeAllMenus();
+                                  setThreadMenuState({
+                                    threadId: thread.conversationId,
+                                    folderId: folder.id,
+                                    anchor: getAnchorFromEl(e.currentTarget),
+                                  });
                                 }
-                                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
-                                title="客户快捷菜单"
-                              >
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              </button>
-
-                              {openMenuThreadId === thread.conversationId && (
-                                <div className="absolute right-0 top-6 z-50 w-44 rounded-xl bg-white text-slate-800 shadow-2xl border border-slate-200 py-1 text-xs">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMenuThreadId(null);
-                                      navigator.clipboard.writeText(displayPhone);
-                                      showToast(`📋 已复制客户号码：${displayPhone}`);
-                                    }}
-                                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-1.5"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                    复制客户号码
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMenuThreadId(null);
-                                      const rawId = getRawId(thread);
-                                      navigator.clipboard.writeText(rawId);
-                                      showToast(`📋 已复制 ID：${rawId}`);
-                                    }}
-                                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-1.5"
-                                  >
-                                    <CheckSquare className="w-3 h-3" />
-                                    复制ID
-                                  </button>
-                                  <div className="my-1 border-t border-slate-200" />
-                                  <div className="px-3 py-1 text-[10px] text-slate-400 font-bold">
-                                    移动到其他分类：
-                                  </div>
-                                  {folders
-                                    .filter((f) => f.id !== folder.id)
-                                    .map((tf) => (
-                                      <button
-                                        key={tf.id}
-                                        type="button"
-                                        onClick={() => {
-                                          setOpenMenuThreadId(null);
-                                          sendAction('MOVE_THREADS_TO_FOLDER', {
-                                            conversationIds: [thread.conversationId],
-                                            targetFolderId: tf.id,
-                                          });
-                                        }}
-                                        className="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-1.5 truncate"
-                                      >
-                                        <span>{tf.icon}</span>
-                                        <span className="truncate">{tf.name}</span>
-                                      </button>
-                                    ))}
-                                </div>
-                              )}
-                            </div>
+                              }}
+                              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
+                              title="客户快捷菜单"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       );
@@ -1072,431 +837,802 @@ export const FolderSidebar: React.FC<Props> = ({
         })}
       </div>
 
-      {/* ==================== 弹窗 A：新建 / 编辑文件夹 ==================== */}
-      {folderDialog && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                {folderDialog.mode === 'create' ? '新建客户分类文件夹' : '编辑分类文件夹'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setFolderDialog(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* ==================== 全局顶层 Portal 浮层菜单（永不遮挡、100% 一点即灵） ==================== */}
+      {anyFloatingOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            {/* 独立透明点击外部关闭层 */}
+            <div
+              className="fixed inset-0 z-[9990]"
+              onClick={closeAllMenus}
+            />
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">
-                  文件夹名称
-                </label>
-                <input
-                  type="text"
-                  value={folderDialog.name}
-                  onChange={(e) =>
-                    setFolderDialog({ ...folderDialog, name: e.target.value })
+            {/* 1) 文件夹 ... 13 项完整菜单 */}
+            {folderMenuState && activeMenuFolder && (
+              <div
+                style={calcFloatingStyle(folderMenuState.anchor, 184, 420)}
+                className="z-[9999] rounded-xl bg-white text-slate-800 shadow-2xl border border-slate-200 py-1.5 text-xs font-medium select-none"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    setFolderDialog({
+                      mode: 'edit',
+                      folderId: f.id,
+                      name: f.name,
+                      category: f.category,
+                      color: f.color,
+                      icon: f.icon,
+                      customSystemPrompt: f.customSystemPrompt || '',
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  编辑名字
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    setColorPickerFolder(f);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  更改颜色
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    setAddMembersFolder(f);
+                    setAddMembersText('');
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  添加成员
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    const unreadList = activeMenuFolderUnread;
+                    closeAllMenus();
+                    if (unreadList.length === 0) {
+                      showToast('当前分类夹没有未读客户');
+                      return;
+                    }
+                    setCheckedConvIds((prev) => {
+                      const next = new Set(prev);
+                      unreadList.forEach((t) => next.add(t.conversationId));
+                      return next;
+                    });
+                    setExpandedFolders((prev) => ({
+                      ...prev,
+                      [f.id]: true,
+                    }));
+                    showToast(`已勾选本夹 ${unreadList.length} 位未读客户`);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  选择未读成员
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    if (checkedConvIds.size === 0) {
+                      showToast('请先在其他文件夹勾选需要移入的客户，再点此【移入成员】');
+                      return;
+                    }
+                    sendAction('MOVE_THREADS_TO_FOLDER', {
+                      conversationIds: Array.from(checkedConvIds),
+                      targetFolderId: f.id,
+                    });
+                    setCheckedConvIds(new Set());
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 flex items-center justify-between cursor-pointer"
+                >
+                  <span>移入成员</span>
+                  {checkedConvIds.size > 0 && (
+                    <span className="px-1.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                      {checkedConvIds.size}人
+                    </span>
+                  )}
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    setFolderDialog({
+                      mode: 'create',
+                      name: '',
+                      category: 'normal',
+                      color: '#60a5fa',
+                      icon: '❄️',
+                      customSystemPrompt: '',
+                    });
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  添加分类
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    setBatchNamesText('');
+                    setBatchCreateOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  批量创建分类
+                </button>
+                <button
+                  type="button"
+                  disabled={activeMenuFolder.category === 'default'}
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    sendAction('CLEAR_FOLDER', { id: f.id });
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  清空分类
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    sendAction('DELETE_EMPTY_FOLDERS');
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  删除空的分类
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    activeMenuFolder.category === 'default' ||
+                    activeMenuFolder.builtIn
                   }
-                  placeholder={
-                    folderDialog.category === 'ai_reception'
-                      ? '例如：AI接待 / AI接待-高意向组'
-                      : '例如：已成交客户 / 退回 / 转交'
-                  }
-                  className="w-full bg-navy-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white focus:outline-none focus:border-mint-400"
-                />
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    sendAction('DELETE_FOLDER', { id: f.id });
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
+                >
+                  删除分类
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = activeMenuFolder;
+                    closeAllMenus();
+                    exportSingleFolderCsv(f);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  导出分类
+                </button>
+
+                <div className="my-1 border-t border-slate-200" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fid = activeMenuFolder.id;
+                    closeAllMenus();
+                    copyItemsForFolder(fid, 'phone');
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  复制客户号码
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fid = activeMenuFolder.id;
+                    closeAllMenus();
+                    copyItemsForFolder(fid, 'id');
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 cursor-pointer"
+                >
+                  复制ID
+                </button>
+              </div>
+            )}
+
+            {/* 2) 单个客户右侧快捷菜单 */}
+            {threadMenuState && activeMenuThread && (
+              <div
+                style={calcFloatingStyle(threadMenuState.anchor, 184, 280)}
+                className="z-[9999] rounded-xl bg-white text-slate-800 shadow-2xl border border-slate-200 py-1.5 text-xs font-medium select-none"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ph = getCleanPhone(activeMenuThread);
+                    closeAllMenus();
+                    navigator.clipboard.writeText(ph);
+                    showToast(`📋 已复制客户号码：${ph}`);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  复制客户号码
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rawId = getRawId(activeMenuThread);
+                    closeAllMenus();
+                    navigator.clipboard.writeText(rawId);
+                    showToast(`📋 已复制 ID：${rawId}`);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  复制ID
+                </button>
+                <div className="my-1 border-t border-slate-200" />
+                <div className="px-3.5 py-1 text-[10px] text-slate-400 font-bold">
+                  移动到其他分类：
+                </div>
+                {folders
+                  .filter((f) => f.id !== threadMenuState.folderId)
+                  .map((tf) => (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      onClick={() => {
+                        const cid = activeMenuThread.conversationId;
+                        closeAllMenus();
+                        sendAction('MOVE_THREADS_TO_FOLDER', {
+                          conversationIds: [cid],
+                          targetFolderId: tf.id,
+                        });
+                      }}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-slate-100 flex items-center gap-1.5 truncate cursor-pointer"
+                    >
+                      <span>{tf.icon}</span>
+                      <span className="truncate">{tf.name}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {/* 3) 导入/导出菜单 */}
+            {ioMenuAnchor && (
+              <div
+                style={calcFloatingStyle(ioMenuAnchor, 224, 190)}
+                className="z-[9999] rounded-xl bg-navy-900 border border-slate-700 shadow-2xl py-1.5 text-xs text-slate-200 select-none"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    void handleDownloadFoldersBundle(false);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-mint-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">导出分类结构模板</div>
+                    <div className="text-[10px] text-slate-400">不含客户隐私，适合发给同事复用</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    void handleDownloadFoldersBundle(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white">导出完整备份（含客户）</div>
+                    <div className="text-[10px] text-slate-400">含分类结构、客户归属与历史记录</div>
+                  </div>
+                </button>
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllMenus();
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2 text-mint-300 font-semibold cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  导入分类方案 (.json)...
+                </button>
+              </div>
+            )}
+
+            {/* 4) 批量移至文件夹菜单 */}
+            {batchMoveAnchor && (
+              <div
+                style={calcFloatingStyle(batchMoveAnchor, 196, 260)}
+                className="z-[9999] rounded-xl bg-navy-900 border border-slate-700 shadow-2xl py-1.5 text-xs text-slate-100 select-none"
+              >
+                {folders.map((tf) => (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    onClick={() => {
+                      const ids = Array.from(checkedConvIds);
+                      closeAllMenus();
+                      sendAction('MOVE_THREADS_TO_FOLDER', {
+                        conversationIds: ids,
+                        targetFolderId: tf.id,
+                      });
+                      setCheckedConvIds(new Set());
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>{tf.icon}</span>
+                    <span className="truncate flex-1">{tf.name}</span>
+                    {tf.category === 'ai_reception' && (
+                      <span className="text-[9px] px-1 rounded bg-emerald-500/20 text-emerald-300">
+                        AI
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>,
+          document.body
+        )}
+
+      {/* ==================== 全局顶层 Portal 模态框 ==================== */}
+      {folderDialog &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">
+                  {folderDialog.mode === 'create' ? '新建客户分类文件夹' : '编辑分类文件夹'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setFolderDialog(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              {folderDialog.category !== 'default' && (
+              <div className="space-y-3 text-xs">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">
-                    文件夹职责类型
+                    文件夹名称
                   </label>
-                  <div className="grid grid-cols-1 gap-2">
-                    <label
-                      className={`p-2.5 rounded-xl border cursor-pointer flex items-center gap-2 ${
-                        folderDialog.category === 'ai_reception'
-                          ? 'bg-emerald-500/15 border-emerald-400 text-white'
-                          : 'bg-navy-950 border-slate-800 text-slate-300'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        checked={folderDialog.category === 'ai_reception'}
-                        onChange={() =>
-                          setFolderDialog({
-                            ...folderDialog,
-                            category: 'ai_reception',
-                            icon: folderDialog.icon === '📁' ? '🤖' : folderDialog.icon,
-                            color: '#10b981',
-                            name: folderDialog.name || 'AI接待',
-                          })
-                        }
-                      />
-                      <div>
-                        <div className="font-bold">🤖 AI 接待夹（可创建多个）</div>
-                        <div className="text-[11px] text-slate-400">
-                          此夹内客户主动发来消息时，AI 自动秒级接待回复
-                        </div>
-                      </div>
-                    </label>
+                  <input
+                    type="text"
+                    value={folderDialog.name}
+                    onChange={(e) =>
+                      setFolderDialog({ ...folderDialog, name: e.target.value })
+                    }
+                    placeholder={
+                      folderDialog.category === 'ai_reception'
+                        ? '例如：AI接待 / AI接待-高意向组'
+                        : '例如：已成交客户 / 退回 / 转交'
+                    }
+                    className="w-full bg-navy-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white focus:outline-none focus:border-mint-400"
+                  />
+                </div>
 
-                    <label
-                      className={`p-2.5 rounded-xl border cursor-pointer flex items-center gap-2 ${
-                        folderDialog.category === 'normal'
-                          ? 'bg-sky-500/15 border-sky-400 text-white'
-                          : 'bg-navy-950 border-slate-800 text-slate-300'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        checked={folderDialog.category === 'normal'}
-                        onChange={() =>
-                          setFolderDialog({
-                            ...folderDialog,
-                            category: 'normal',
-                            icon: folderDialog.icon === '🤖' ? '❄️' : folderDialog.icon,
-                            color: '#60a5fa',
-                          })
-                        }
-                      />
-                      <div>
-                        <div className="font-bold">📁 普通分类夹（可创建多个）</div>
-                        <div className="text-[11px] text-slate-400">
-                          AI 不参与自动回复，由人工自行接待或归档管理
-                        </div>
-                      </div>
+                {folderDialog.category !== 'default' && (
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      文件夹职责类型
                     </label>
-
-                    {(!hasNewLeadsFolder || folderDialog.category === 'new_leads') && (
+                    <div className="grid grid-cols-1 gap-2">
                       <label
                         className={`p-2.5 rounded-xl border cursor-pointer flex items-center gap-2 ${
-                          folderDialog.category === 'new_leads'
-                            ? 'bg-amber-500/15 border-amber-400 text-white'
+                          folderDialog.category === 'ai_reception'
+                            ? 'bg-emerald-500/15 border-emerald-400 text-white'
                             : 'bg-navy-950 border-slate-800 text-slate-300'
                         }`}
                       >
                         <input
                           type="radio"
-                          checked={folderDialog.category === 'new_leads'}
+                          checked={folderDialog.category === 'ai_reception'}
                           onChange={() =>
                             setFolderDialog({
                               ...folderDialog,
-                              category: 'new_leads',
-                              icon: '👀',
-                              color: '#eab308',
-                              name: folderDialog.name || '自动收集新客户',
+                              category: 'ai_reception',
+                              icon: folderDialog.icon === '📁' ? '🤖' : folderDialog.icon,
+                              color: '#10b981',
+                              name: folderDialog.name || 'AI接待',
                             })
                           }
                         />
                         <div>
-                          <div className="font-bold">👀 新客户收集夹（全软件限建 1 个）</div>
+                          <div className="font-bold">🤖 AI 接待夹（可创建多个）</div>
                           <div className="text-[11px] text-slate-400">
-                            扫描发现的新陌生客户自动归入此夹，AI 不参与
+                            此夹内客户主动发来消息时，AI 自动秒级接待回复
                           </div>
                         </div>
                       </label>
-                    )}
-                  </div>
-                </div>
-              )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">
-                    选择图标
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PRESET_ICONS.map((ic) => (
-                      <button
-                        key={ic}
-                        type="button"
-                        onClick={() => setFolderDialog({ ...folderDialog, icon: ic })}
-                        className={`w-8 h-8 rounded-lg border text-base flex items-center justify-center ${
-                          folderDialog.icon === ic
-                            ? 'bg-mint-400/20 border-mint-400'
-                            : 'bg-navy-950 border-slate-800'
+                      <label
+                        className={`p-2.5 rounded-xl border cursor-pointer flex items-center gap-2 ${
+                          folderDialog.category === 'normal'
+                            ? 'bg-sky-500/15 border-sky-400 text-white'
+                            : 'bg-navy-950 border-slate-800 text-slate-300'
                         }`}
                       >
-                        {ic}
-                      </button>
-                    ))}
+                        <input
+                          type="radio"
+                          checked={folderDialog.category === 'normal'}
+                          onChange={() =>
+                            setFolderDialog({
+                              ...folderDialog,
+                              category: 'normal',
+                              icon: folderDialog.icon === '🤖' ? '❄️' : folderDialog.icon,
+                              color: '#60a5fa',
+                            })
+                          }
+                        />
+                        <div>
+                          <div className="font-bold">📁 普通分类夹（可创建多个）</div>
+                          <div className="text-[11px] text-slate-400">
+                            AI 不参与自动回复，由人工自行接待或归档管理
+                          </div>
+                        </div>
+                      </label>
+
+                      {(!hasNewLeadsFolder || folderDialog.category === 'new_leads') && (
+                        <label
+                          className={`p-2.5 rounded-xl border cursor-pointer flex items-center gap-2 ${
+                            folderDialog.category === 'new_leads'
+                              ? 'bg-amber-500/15 border-amber-400 text-white'
+                              : 'bg-navy-950 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            checked={folderDialog.category === 'new_leads'}
+                            onChange={() =>
+                              setFolderDialog({
+                                ...folderDialog,
+                                category: 'new_leads',
+                                icon: '👀',
+                                color: '#eab308',
+                                name: folderDialog.name || '自动收集新客户',
+                              })
+                            }
+                          />
+                          <div>
+                            <div className="font-bold">👀 新客户收集夹（全软件限建 1 个）</div>
+                            <div className="text-[11px] text-slate-400">
+                              扫描发现的新陌生客户自动归入此夹，AI 不参与
+                            </div>
+                          </div>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      选择图标
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PRESET_ICONS.map((ic) => (
+                        <button
+                          key={ic}
+                          type="button"
+                          onClick={() => setFolderDialog({ ...folderDialog, icon: ic })}
+                          className={`w-8 h-8 rounded-lg border text-base flex items-center justify-center ${
+                            folderDialog.icon === ic
+                              ? 'bg-mint-400/20 border-mint-400'
+                              : 'bg-navy-950 border-slate-800'
+                          }`}
+                        >
+                          {ic}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      选择颜色
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PRESET_COLORS.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          onClick={() =>
+                            setFolderDialog({ ...folderDialog, color: c.value })
+                          }
+                          title={c.label}
+                          style={{ backgroundColor: c.value }}
+                          className={`w-6 h-6 rounded-full border-2 ${
+                            folderDialog.color === c.value
+                              ? 'border-white scale-110'
+                              : 'border-transparent opacity-80'
+                          }`}
+                        />
+                      ))}
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">
-                    选择颜色
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PRESET_COLORS.map((c) => (
-                      <button
-                        key={c.value}
-                        type="button"
-                        onClick={() =>
-                          setFolderDialog({ ...folderDialog, color: c.value })
-                        }
-                        title={c.label}
-                        style={{ backgroundColor: c.value }}
-                        className={`w-6 h-6 rounded-full border-2 ${
-                          folderDialog.color === c.value
-                            ? 'border-white scale-110'
-                            : 'border-transparent opacity-80'
-                        }`}
-                      />
-                    ))}
+                {folderDialog.category === 'ai_reception' && (
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      本 AI 接待夹专属话术规则（选填，留空则自动使用账号默认规则）
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={folderDialog.customSystemPrompt}
+                      onChange={(e) =>
+                        setFolderDialog({
+                          ...folderDialog,
+                          customSystemPrompt: e.target.value,
+                        })
+                      }
+                      placeholder="可针对此 AI 接待夹单独设定邀请/回复规则；留空则沿用左侧对应 WhatsApp 账号的默认规则..."
+                      className="w-full bg-navy-950 border border-slate-700 rounded-xl p-2.5 text-white focus:outline-none focus:border-mint-400 resize-none"
+                    />
                   </div>
-                </div>
+                )}
               </div>
 
-              {folderDialog.category === 'ai_reception' && (
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">
-                    本 AI 接待夹专属话术规则（选填，留空则自动使用账号默认规则）
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={folderDialog.customSystemPrompt}
-                    onChange={(e) =>
-                      setFolderDialog({
-                        ...folderDialog,
-                        customSystemPrompt: e.target.value,
-                      })
-                    }
-                    placeholder="可针对此 AI 接待夹单独设定邀请/回复规则；留空则沿用左侧对应 WhatsApp 账号的默认规则..."
-                    className="w-full bg-navy-950 border border-slate-700 rounded-xl p-2.5 text-white focus:outline-none focus:border-mint-400 resize-none"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setFolderDialog(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-200"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const finalName =
-                    folderDialog.name.trim() ||
-                    (folderDialog.category === 'ai_reception'
-                      ? 'AI接待'
-                      : folderDialog.category === 'new_leads'
-                      ? '自动收集新客户'
-                      : '新建分类');
-                  if (folderDialog.mode === 'create') {
-                    sendAction('CREATE_FOLDER', {
-                      name: finalName,
-                      category: folderDialog.category,
-                      color: folderDialog.color,
-                      icon: folderDialog.icon,
-                      customSystemPrompt: folderDialog.customSystemPrompt,
-                    });
-                  } else if (folderDialog.folderId) {
-                    sendAction('UPDATE_FOLDER', {
-                      id: folderDialog.folderId,
-                      name: finalName,
-                      category: folderDialog.category,
-                      color: folderDialog.color,
-                      icon: folderDialog.icon,
-                      customSystemPrompt: folderDialog.customSystemPrompt,
-                    });
-                  }
-                  setFolderDialog(null);
-                }}
-                className="px-5 py-2 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
-              >
-                保存生效
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== 弹窗 B：快速更改颜色 ==================== */}
-      {colorPickerFolder && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
-                更改【{colorPickerFolder.name}】颜色
-              </h3>
-              <button
-                type="button"
-                onClick={() => setColorPickerFolder(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {PRESET_COLORS.map((c) => (
+              <div className="flex justify-end gap-2 pt-2">
                 <button
-                  key={c.value}
+                  type="button"
+                  onClick={() => setFolderDialog(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-200"
+                >
+                  取消
+                </button>
+                <button
                   type="button"
                   onClick={() => {
-                    sendAction('UPDATE_FOLDER', {
-                      id: colorPickerFolder.id,
-                      color: c.value,
-                    });
-                    setColorPickerFolder(null);
+                    const finalName =
+                      folderDialog.name.trim() ||
+                      (folderDialog.category === 'ai_reception'
+                        ? 'AI接待'
+                        : folderDialog.category === 'new_leads'
+                        ? '自动收集新客户'
+                        : '新建分类');
+                    if (folderDialog.mode === 'create') {
+                      sendAction('CREATE_FOLDER', {
+                        name: finalName,
+                        category: folderDialog.category,
+                        color: folderDialog.color,
+                        icon: folderDialog.icon,
+                        customSystemPrompt: folderDialog.customSystemPrompt,
+                      });
+                    } else if (folderDialog.folderId) {
+                      sendAction('UPDATE_FOLDER', {
+                        id: folderDialog.folderId,
+                        name: finalName,
+                        category: folderDialog.category,
+                        color: folderDialog.color,
+                        icon: folderDialog.icon,
+                        customSystemPrompt: folderDialog.customSystemPrompt,
+                      });
+                    }
+                    setFolderDialog(null);
                   }}
-                  className="p-2 rounded-xl bg-navy-950 border border-slate-800 hover:border-white flex items-center gap-2 text-xs text-white"
+                  className="px-5 py-2 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
                 >
-                  <span
-                    style={{ backgroundColor: c.value }}
-                    className="w-4 h-4 rounded-full shrink-0"
-                  />
-                  <span className="truncate">{c.label.split('（')[0]}</span>
+                  保存生效
                 </button>
-              ))}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
-      {/* ==================== 弹窗 C：批量创建分类 ==================== */}
-      {batchCreateOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">批量创建客户分类夹</h3>
-              <button
-                type="button"
-                onClick={() => setBatchCreateOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      {colorPickerFolder &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-4">
+            <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">
+                  更改【{colorPickerFolder.name}】颜色
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setColorPickerFolder(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {PRESET_COLORS.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => {
+                      sendAction('UPDATE_FOLDER', {
+                        id: colorPickerFolder.id,
+                        color: c.value,
+                      });
+                      setColorPickerFolder(null);
+                    }}
+                    className="p-2 rounded-xl bg-navy-950 border border-slate-800 hover:border-white flex items-center gap-2 text-xs text-white cursor-pointer"
+                  >
+                    <span
+                      style={{ backgroundColor: c.value }}
+                      className="w-4 h-4 rounded-full shrink-0"
+                    />
+                    <span className="truncate">{c.label.split('（')[0]}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="flex items-center gap-3 text-xs text-slate-200">
-              <span>分类性质：</span>
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="radio"
-                  checked={batchCategory === 'normal'}
-                  onChange={() => setBatchCategory('normal')}
-                />
-                普通分类夹
-              </label>
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="radio"
-                  checked={batchCategory === 'ai_reception'}
-                  onChange={() => setBatchCategory('ai_reception')}
-                />
-                🤖 AI接待夹
-              </label>
-            </div>
-            <textarea
-              rows={6}
-              value={batchNamesText}
-              onChange={(e) => setBatchNamesText(e.target.value)}
-              placeholder={'每行输入一个分类名称，例如：\n我的分类\n已成交\n退回\n转交'}
-              className="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-mint-400"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBatchCreateOpen(false)}
-                className="px-4 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-200"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const names = batchNamesText
-                    .split(/\r?\n/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  if (names.length > 0) {
-                    sendAction('BATCH_CREATE_FOLDERS', {
-                      names,
-                      category: batchCategory,
-                      color: batchCategory === 'ai_reception' ? '#10b981' : '#60a5fa',
-                      icon: batchCategory === 'ai_reception' ? '🤖' : '❄️',
-                    });
-                  }
-                  setBatchCreateOpen(false);
-                }}
-                className="px-4 py-1.5 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
-              >
-                立即批量创建
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
-      {/* ==================== 弹窗 D：添加成员（粘贴表格号码 / 网页 ID 自动识别所属账号与对话） ==================== */}
-      {addMembersFolder && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
-                添加客户成员至【{addMembersFolder.name}】
-              </h3>
-              <button
-                type="button"
-                onClick={() => setAddMembersFolder(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      {batchCreateOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] bg-black/75 flex items-center justify-center p-4">
+            <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">批量创建客户分类夹</h3>
+                <button
+                  type="button"
+                  onClick={() => setBatchCreateOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-slate-200">
+                <span>分类性质：</span>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    checked={batchCategory === 'normal'}
+                    onChange={() => setBatchCategory('normal')}
+                  />
+                  普通分类夹
+                </label>
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    checked={batchCategory === 'ai_reception'}
+                    onChange={() => setBatchCategory('ai_reception')}
+                  />
+                  🤖 AI接待夹
+                </label>
+              </div>
+              <textarea
+                rows={6}
+                value={batchNamesText}
+                onChange={(e) => setBatchNamesText(e.target.value)}
+                placeholder={'每行输入一个分类名称，例如：\n我的分类\n已成交\n退回\n转交'}
+                className="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-mint-400"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBatchCreateOpen(false)}
+                  className="px-4 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-200"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const names = batchNamesText
+                      .split(/\r?\n/)
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (names.length > 0) {
+                      sendAction('BATCH_CREATE_FOLDERS', {
+                        names,
+                        category: batchCategory,
+                        color: batchCategory === 'ai_reception' ? '#10b981' : '#60a5fa',
+                        icon: batchCategory === 'ai_reception' ? '🤖' : '❄️',
+                      });
+                    }
+                    setBatchCreateOpen(false);
+                  }}
+                  className="px-4 py-1.5 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
+                >
+                  立即批量创建
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              可直接从 Excel 表格或网页版复制客户电话号码 / WhatsApp ID 粘贴到下方（每行一个）。
-              系统会自动匹配该客户属于哪个在线 WhatsApp 账号并加载头像与聊天记录；<strong className="text-amber-300">从未对话过的陌生号码将自动跳过，AI 不会主动群发消息</strong>。
-            </p>
-            <textarea
-              rows={8}
-              value={addMembersText}
-              onChange={(e) => setAddMembersText(e.target.value)}
-              placeholder={'示例（每行一个号码或 ID）：\n+55 11 99888-7766\n5521987654321@c.us'}
-              className="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-xs text-white font-mono focus:outline-none focus:border-mint-400"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setAddMembersFolder(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-200"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const items = addMembersText
-                    .split(/\r?\n|,|;|\t/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  if (items.length > 0) {
-                    sendAction('ADD_MEMBERS_BY_IDS', {
-                      folderId: addMembersFolder.id,
-                      rawItems: items,
-                    });
-                    setExpandedFolders((prev) => ({
-                      ...prev,
-                      [addMembersFolder.id]: true,
-                    }));
-                  }
-                  setAddMembersFolder(null);
-                }}
-                className="px-5 py-2 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
-              >
-                智能识别并加入分类
-              </button>
+          </div>,
+          document.body
+        )}
+
+      {addMembersFolder &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] bg-black/75 flex items-center justify-center p-4">
+            <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">
+                  添加客户成员至【{addMembersFolder.name}】
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setAddMembersFolder(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                可直接从 Excel 表格或网页版复制客户电话号码 / WhatsApp ID 粘贴到下方（每行一个）。
+                系统会自动匹配该客户属于哪个在线 WhatsApp 账号并加载头像与聊天记录；<strong className="text-amber-300">从未对话过的陌生号码将自动跳过，AI 不会主动群发消息</strong>。
+              </p>
+              <textarea
+                rows={8}
+                value={addMembersText}
+                onChange={(e) => setAddMembersText(e.target.value)}
+                placeholder={'示例（每行一个号码或 ID）：\n+55 11 99888-7766\n5521987654321@c.us'}
+                className="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-xs text-white font-mono focus:outline-none focus:border-mint-400"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddMembersFolder(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-200"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = addMembersText
+                      .split(/\r?\n|,|;|\t/)
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (items.length > 0) {
+                      sendAction('ADD_MEMBERS_BY_IDS', {
+                        folderId: addMembersFolder.id,
+                        rawItems: items,
+                      });
+                      setExpandedFolders((prev) => ({
+                        ...prev,
+                        [addMembersFolder.id]: true,
+                      }));
+                    }
+                    setAddMembersFolder(null);
+                  }}
+                  className="px-5 py-2 rounded-xl bg-mint-400 text-navy-950 font-bold text-xs"
+                >
+                  智能识别并加入分类
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

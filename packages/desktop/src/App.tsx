@@ -375,7 +375,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.8.0'}
+                  v{envInfo?.appVersion || '0.8.1'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
