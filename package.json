@@ -1,6 +1,6 @@
 {
   "name": "relaydesk",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "RelayDesk - Local Privacy-First AI Matrix Desk for WhatsApp & Facebook",
   "workspaces": [

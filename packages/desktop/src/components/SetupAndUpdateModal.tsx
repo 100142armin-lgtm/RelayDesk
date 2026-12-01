@@ -89,6 +89,7 @@ interface Props {
   updateInfo: UpdateCheckResult | null;
   onRefreshEnv: () => Promise<void>;
   onCheckUpdates: () => Promise<UpdateCheckResult | null>;
+  onFactoryReset?: (mode: 'keep_rules' | 'full_wipe') => void;
   onClose: () => void;
 }
 
@@ -144,6 +145,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   updateInfo,
   onRefreshEnv,
   onCheckUpdates,
+  onFactoryReset,
   onClose,
 }) => {
   const [setupState, setSetupState] = useState<SetupTaskState>(
@@ -161,6 +163,8 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   );
   const [actionMsg, setActionMsg] = useState<string>('');
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [resetMode, setResetMode] = useState<'keep_rules' | 'full_wipe'>('keep_rules');
+  const [confirmingReset, setConfirmingReset] = useState<boolean>(false);
 
   const sortedCatalog = useMemo(() => {
     const raw =
@@ -320,7 +324,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                 本地隐私 AI 引擎体检 · 智能模型匹配与热更新中心
               </h2>
               <p className="text-xs text-slate-400">
-                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.7.0'}
+                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.8.0'}
               </p>
             </div>
           </div>
@@ -585,7 +589,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               <div className="p-3 rounded-lg bg-navy-900 border border-slate-800 space-y-1.5">
                 <div className="text-slate-400">RelayDesk 工作台软件版本（免删旧包原地热更新）</div>
                 <div className="text-white font-semibold">
-                  当前：v{envInfo?.appVersion || '0.7.0'}
+                  当前：v{envInfo?.appVersion || '0.8.0'}
                   {updateInfo?.app?.latestVersion && (
                     <span className="ml-2 text-slate-400 font-normal">
                       / 在线最新：v{updateInfo.app.latestVersion}
@@ -609,6 +613,113 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               </div>
             </div>
           </div>
+
+          {/* 6. 恢复初始设置（两档防误触安全重置） */}
+          {onFactoryReset && (
+            <div className="bg-rose-950/20 border border-rose-500/30 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-400" />
+                  恢复初始设置（清理本地缓存、分类夹与客户聊天记录）
+                </span>
+                {!confirmingReset && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingReset(true)}
+                    className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-200 hover:text-white border border-rose-500/40 text-xs font-semibold transition"
+                  >
+                    恢复初始设置...
+                  </button>
+                )}
+              </div>
+
+              {confirmingReset && (
+                <div className="p-3.5 rounded-xl bg-navy-950 border border-rose-500/50 space-y-3 text-xs">
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-navy-900 border border-slate-800">
+                      <input
+                        type="radio"
+                        checked={resetMode === 'keep_rules'}
+                        onChange={() => setResetMode('keep_rules')}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">
+                          模式 A（推荐）：仅清空客户缓存、分类夹与聊天记录
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          清空全部客户对话、头像缓存及自定义分类夹（恢复为默认 3 个初始夹），但保留您已配置好的 AI 规则与本地模型
+                        </div>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg bg-navy-900 border border-slate-800">
+                      <input
+                        type="radio"
+                        checked={resetMode === 'full_wipe'}
+                        onChange={() => setResetMode('full_wipe')}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-rose-300">
+                          模式 B（彻底恢复出厂）：清空所有本地数据与规则
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          连同 AI 聊天规则、账号记录、分类夹、客户聊天记录全部彻底归零，恢复到刚安装软件时的初始状态
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await fetch('/api/system/export-folders?includeCustomers=1');
+                          if (res.ok) {
+                            const txt = await res.text();
+                            const blob = new Blob([txt], { type: 'application/json;charset=utf-8;' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `RelayDesk-重置前备份-${new Date().toISOString().slice(0, 10)}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            setActionMsg('📦 已为您自动下载重置前完整备份文件');
+                          }
+                        } catch {}
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-mint-300 font-semibold"
+                    >
+                      📤 重置前先导出一份完整备份
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingReset(false)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFactoryReset(resetMode);
+                          setConfirmingReset(false);
+                          onClose();
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white font-bold shadow"
+                      >
+                        ⚠️ 确认立即清空并重置
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

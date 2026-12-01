@@ -1,9 +1,10 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.7.0';
+const EXT_VERSION = '0.8.0';
 
 let browserId = '';
 let lastConnectedOk = false;
 let pollInFlight = false;
+const uploadedAvatarKeys = new Set();
 const routeTabMap = new Map();
 const executedCmdIds = new Set();
 const reportedMsgMap = new Map(); // routeKey::customerId -> histSig
@@ -563,6 +564,8 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
           ChatCollection: null,
           SendMsgAction: null,
           Cmd: null,
+          LidUtils: null,
+          LoadMessages: null,
           source: 'none',
         };
 
@@ -596,6 +599,12 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
           } else if (mCmd?.default?.openChatBottom || mCmd?.openChatBottom) {
             found.Cmd = mCmd.default || mCmd;
           }
+          found.LidUtils =
+            tryReq('WAWebLidMigrationUtils') ||
+            tryReq('WAWebWidToLid') ||
+            null;
+          found.LoadMessages =
+            tryReq('WAWebChatLoadMessages') || null;
           if (found.ChatCollection) {
             found.source = 'window.require';
           }
@@ -671,6 +680,49 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         return found;
       }
 
+      function extractRealCustomerPhone(chat, wid, storeRef) {
+        try {
+          if (wid && (wid.endsWith('@c.us') || wid.endsWith('@s.whatsapp.net'))) {
+            const u = wid.split('@')[0].replace(/\D/g, '');
+            if (u.length >= 7 && u.length <= 16) return `+${u}`;
+          }
+          const pnObj = chat?.contact?.phoneNumber;
+          if (pnObj) {
+            const pu = String(pnObj.user || pnObj._serialized || pnObj || '')
+              .split('@')[0]
+              .replace(/\D/g, '');
+            if (pu.length >= 7 && pu.length <= 16) return `+${pu}`;
+          }
+          const lidFn =
+            storeRef?.LidUtils?.getPhoneNumber ||
+            storeRef?.LidUtils?.default?.getPhoneNumber;
+          if (typeof lidFn === 'function' && chat?.id) {
+            const mapped = lidFn(chat.id);
+            const mu = String(mapped?.user || mapped?._serialized || '')
+              .split('@')[0]
+              .replace(/\D/g, '');
+            if (mu.length >= 7 && mu.length <= 16) return `+${mu}`;
+          }
+          for (const f of [chat?.contact?.formattedName, chat?.formattedTitle]) {
+            const s = cleanTextVal(f);
+            const d = s.replace(/\D/g, '');
+            if (s.startsWith('+') && d.length >= 7 && d.length <= 16) return `+${d}`;
+          }
+        } catch {}
+        return '';
+      }
+
+      function extractCustomerAvatarUrl(chat) {
+        try {
+          const pic = chat?.contact?.profilePicThumbObj;
+          const url = pic?.eurl || pic?.img || pic?.imgFull || '';
+          if (typeof url === 'string' && (url.startsWith('http') || url.startsWith('data:image/'))) {
+            return url;
+          }
+        } catch {}
+        return '';
+      }
+
       const mainEl = document.querySelector('#main');
       const parsedMain = parseMainChat(mainEl);
       const store = resolveWaMainStore();
@@ -683,14 +735,16 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
           const allChats = store.ChatCollection.getModelsArray() || [];
           totalChatsInMemory = allChats.length;
 
-          // 按最后消息时间倒序遍历最近活跃聊天（扩展至 150 个会话，防止高并发漏抓）
+          // 分层扫描：平时后台扫前 120 个最活跃会话，手动深度扫描扩至 220 个会话并自动补齐冷未读消息
           const sortedChats = [...allChats].sort(
             (a, b) => Number(b?.t || 0) - Number(a?.t || 0)
           );
           const recentActiveCutoff = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
+          const scanCap = forceOpenUnread ? 220 : 120;
           let validPrivateIdx = 0;
+          let hydratedColdCount = 0;
 
-          for (const chat of sortedChats.slice(0, 150)) {
+          for (const chat of sortedChats.slice(0, scanCap)) {
             if (!chat) continue;
             const wid = String(chat.id?._serialized || chat.id || '');
             if (!wid) continue;
@@ -707,11 +761,13 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
               continue;
             }
 
+            const realPhone = extractRealCustomerPhone(chat, wid, store);
             const customerName = cleanTextVal(
               chat.formattedTitle ||
                 chat.name ||
                 chat.contact?.name ||
                 chat.contact?.pushname ||
+                realPhone ||
                 chat.id?.user ||
                 wid.split('@')[0]
             );
@@ -719,9 +775,28 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
             validPrivateIdx += 1;
 
             const unreadNum = Number(chat.unreadCount || 0);
-            const msgModels = chat.msgs?.getModelsArray?.() || [];
-            const rawTurns = [];
+            let msgModels = chat.msgs?.getModelsArray?.() || [];
 
+            // 冷未读补齐：较早的未读会话在没点开前 msgs 可能为空，深度扫描时自动拉取历史避免漏扫
+            const lastKeyFromCustomer = chat.lastReceivedKey?.fromMe === false;
+            if (
+              forceOpenUnread &&
+              msgModels.length === 0 &&
+              (unreadNum > 0 || unreadNum === -1 || lastKeyFromCustomer) &&
+              hydratedColdCount < 12 &&
+              typeof store?.LoadMessages?.loadEarlierMsgs === 'function'
+            ) {
+              hydratedColdCount += 1;
+              try {
+                await Promise.race([
+                  store.LoadMessages.loadEarlierMsgs(chat),
+                  new Promise((r) => setTimeout(r, 350)),
+                ]);
+                msgModels = chat.msgs?.getModelsArray?.() || [];
+              } catch {}
+            }
+
+            const rawTurns = [];
             for (const m of msgModels.slice(-Math.max(120, maxMsgsLimit * 2))) {
               if (!m) continue;
               if (minMsgEpochSec > 0 && Number(m.t || 0) > 0 && Number(m.t) < minMsgEpochSec) {
@@ -744,9 +819,20 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
               });
             }
 
+            // 兜底：若冷未读会话依然只有预览文本，用预览文本补齐，绝不漏掉真实未读客户
+            if (rawTurns.length === 0 && (unreadNum > 0 || unreadNum === -1) && lastKeyFromCustomer) {
+              const prevTxt = cleanTextVal(
+                chat.__x_previewMessage?.body || chat.previewMessage?.body || ''
+              );
+              if (prevTxt && !isBanner(prevTxt)) {
+                rawTurns.push({ sender: 'customer', text: prevTxt });
+              }
+            }
+
             if (memorySampleNames.length < 5) {
               memorySampleNames.push({
                 name: customerName,
+                phone: realPhone,
                 unread: unreadNum,
                 turns: rawTurns.length,
                 lastSender: rawTurns[rawTurns.length - 1]?.sender || '',
@@ -757,15 +843,11 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
             const lastTurn = rawTurns[rawTurns.length - 1];
             const lastSenderIsCustomer = lastTurn.sender === 'customer';
 
-            // 4层防漏单捕获：
-            // 1) 未读数 > 0 或标记未读 (unreadNum === -1) 且最后一条来自客户；
-            // 2) 最近前 50 个 48 小时内活跃私聊，即使未读红点被手机或第三方插件清掉，只要最后一句是客户发的也兜底上报（由主软件签名去重防重发）；
-            // 3) 手动扫描或刚连上自动扫描时，前 80 个未回复私聊全量纳入
             const isRecentActive = Number(chat.t || 0) >= recentActiveCutoff;
             const isEligible =
               ((unreadNum > 0 || unreadNum === -1) && lastSenderIsCustomer) ||
               (lastSenderIsCustomer && validPrivateIdx <= 50 && isRecentActive) ||
-              (forceOpenUnread && lastSenderIsCustomer && validPrivateIdx <= 80);
+              (forceOpenUnread && lastSenderIsCustomer && validPrivateIdx <= 100);
 
             if (!isEligible) continue;
 
@@ -781,6 +863,8 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
             memoryUnreadChats.push({
               customerId: customerName,
               customerName,
+              customerPhone: realPhone || undefined,
+              customerAvatar: extractCustomerAvatarUrl(chat) || undefined,
               chatWid: wid,
               unreadCount: unreadNum,
               t: Number(chat.t || 0),
@@ -805,10 +889,10 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         platform: 'whatsapp',
         avatarUrl: selfAvatarUrl || undefined,
         openChat: parsedMain.openChat || null,
-        memoryUnreadChats: memoryUnreadChats.slice(0, 80),
+        memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.7.0',
+          extVersion: '0.8.0',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -1213,12 +1297,183 @@ function pushSendDebugLog(entry) {
   if (sendDebugLogs.length > 10) sendDebugLogs.shift();
 }
 
+/**
+ * 在 WhatsApp 网页内存中批量检索粘贴的客户号码/ID：
+ * 仅返回确实存在对话记录（非陌生空会话）的客户及其真实归属、头像和历史消息。
+ */
+async function inPageLookupCustomers(queries, maxMsgsLimit = 80) {
+  try {
+    const store = window.__RD_WA_STORE__;
+    if (!store?.ChatCollection?.getModelsArray) return [];
+    const allChats = store.ChatCollection.getModelsArray() || [];
+    const cleanTextVal = (s) =>
+      String(s || '')
+        .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+        .replace(/\u00a0/g, ' ')
+        .trim();
+    const normDigits = (s) => {
+      const d = String(s || '').replace(/\D/g, '');
+      return d.length >= 7 ? d : '';
+    };
+    const qList = (Array.isArray(queries) ? queries : [])
+      .map((q) => {
+        const raw = cleanTextVal(q);
+        return {
+          raw,
+          lower: raw.toLowerCase(),
+          digits: normDigits(raw.split('@')[0]),
+        };
+      })
+      .filter((q) => q.raw);
+
+    if (qList.length === 0) return [];
+    const results = [];
+
+    for (const chat of allChats) {
+      if (!chat || chat.isGroup || chat.isPSA) continue;
+      const wid = String(chat.id?._serialized || chat.id || '');
+      if (!wid || wid === '0@c.us' || wid.endsWith('@g.us') || wid.endsWith('@broadcast')) continue;
+
+      let realPhone = '';
+      if (wid.endsWith('@c.us') || wid.endsWith('@s.whatsapp.net')) {
+        const u = wid.split('@')[0].replace(/\D/g, '');
+        if (u.length >= 7 && u.length <= 16) realPhone = `+${u}`;
+      }
+      if (!realPhone && chat.contact?.phoneNumber) {
+        const pu = String(chat.contact.phoneNumber.user || chat.contact.phoneNumber._serialized || '')
+          .split('@')[0]
+          .replace(/\D/g, '');
+        if (pu.length >= 7 && pu.length <= 16) realPhone = `+${pu}`;
+      }
+      if (!realPhone && typeof store?.LidUtils?.getPhoneNumber === 'function' && chat.id) {
+        try {
+          const mapped = store.LidUtils.getPhoneNumber(chat.id);
+          const mu = String(mapped?.user || '').replace(/\D/g, '');
+          if (mu.length >= 7 && mu.length <= 16) realPhone = `+${mu}`;
+        } catch {}
+      }
+
+      const customerName = cleanTextVal(
+        chat.formattedTitle ||
+          chat.name ||
+          chat.contact?.name ||
+          chat.contact?.pushname ||
+          realPhone ||
+          wid.split('@')[0]
+      );
+      const chatDigits = normDigits(realPhone) || normDigits(wid.split('@')[0]) || normDigits(customerName);
+      const widLower = wid.toLowerCase();
+      const nameLower = customerName.toLowerCase();
+
+      const matchedQuery = qList.some((q) => {
+        if (q.digits && chatDigits) {
+          return chatDigits === q.digits || chatDigits.endsWith(q.digits) || q.digits.endsWith(chatDigits);
+        }
+        return widLower === q.lower || nameLower === q.lower;
+      });
+      if (!matchedQuery) continue;
+
+      let msgModels = chat.msgs?.getModelsArray?.() || [];
+      if (msgModels.length === 0 && typeof store?.LoadMessages?.loadEarlierMsgs === 'function') {
+        try {
+          await Promise.race([
+            store.LoadMessages.loadEarlierMsgs(chat),
+            new Promise((r) => setTimeout(r, 400)),
+          ]);
+          msgModels = chat.msgs?.getModelsArray?.() || [];
+        } catch {}
+      }
+
+      const rawTurns = [];
+      for (const m of msgModels.slice(-maxMsgsLimit)) {
+        if (!m) continue;
+        if (['e2e_notification', 'notification_template', 'gp2', 'protocol'].includes(m.type)) continue;
+        const txt = cleanTextVal(m.body || m.caption || m.text || '');
+        if (!txt) continue;
+        const isFromMe = Boolean(m.id?.fromMe ?? m.fromMe);
+        rawTurns.push({ sender: isFromMe ? 'agent' : 'customer', text: txt });
+      }
+      if (rawTurns.length === 0) continue; // 无真实聊天记录的纯陌生号跳过
+
+      const pic = chat?.contact?.profilePicThumbObj;
+      const avatar = pic?.eurl || pic?.img || pic?.imgFull || '';
+
+      results.push({
+        customerId: customerName,
+        customerName,
+        customerPhone: realPhone || undefined,
+        customerAvatar: typeof avatar === 'string' && avatar ? avatar : undefined,
+        chatWid: wid,
+        unreadCount: Number(chat.unreadCount || 0),
+        chatHistory: rawTurns,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 function executeCommandOnTab(cmd) {
   if (!cmd) return;
   if (cmd.id && executedCmdIds.has(cmd.id)) return;
   if (cmd.id) {
     executedCmdIds.add(cmd.id);
     setTimeout(() => executedCmdIds.delete(cmd.id), 30000);
+  }
+
+  if (cmd.type === 'RESET_PLUGIN_CACHE_COMMAND') {
+    reportedMsgMap.clear();
+    uploadedAvatarKeys.clear();
+    executedCmdIds.clear();
+    return;
+  }
+
+  if (cmd.type === 'LOOKUP_CUSTOMERS_COMMAND' && cmd.payload) {
+    const { targetFolderId, queries = [] } = cmd.payload;
+    void (async () => {
+      const bId = await getOrCreateBrowserId();
+      const matches = [];
+      for (const [rKey, tabId] of routeTabMap.entries()) {
+        if (routePlatformMap.get(rKey) !== 'whatsapp') continue;
+        try {
+          const res = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: 'MAIN',
+            func: inPageLookupCustomers,
+            args: [queries, 80],
+          });
+          const found = res?.[0]?.result;
+          if (Array.isArray(found)) {
+            for (const item of found) {
+              if (item?.chatWid) {
+                customerWidMap.set(`${rKey}::${item.customerId}`, item.chatWid);
+              }
+              matches.push({ ...item, routeKey: rKey });
+            }
+          }
+        } catch {}
+      }
+      if (matches.length > 0) {
+        try {
+          await fetch(HTTP_SYNC_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              browserId: bId,
+              extVersion: EXT_VERSION,
+              events: [
+                {
+                  type: 'LOOKUP_MATCHED_CUSTOMERS',
+                  payload: { targetFolderId, matches },
+                },
+              ],
+            }),
+          });
+        } catch {}
+      }
+    })();
+    return;
   }
 
   if (cmd.type === 'SCAN_UNREPLIED_COMMAND') {
@@ -1376,12 +1631,19 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
         const prevSig = reportedMsgMap.get(sigKey);
         if (isManualForceScan || prevSig !== histSig) {
           pendingAckMap.set(sigKey, histSig);
+          let avatarToSend = undefined;
+          if (item.customerAvatar && (isManualForceScan || !uploadedAvatarKeys.has(sigKey))) {
+            avatarToSend = item.customerAvatar;
+            uploadedAvatarKeys.add(sigKey);
+          }
           eventsToSend.push({
             type: 'INCOMING_MESSAGE',
             payload: {
               routeKey: rKey,
               customerId: item.customerId,
               customerName: item.customerName,
+              customerPhone: item.customerPhone || undefined,
+              customerAvatar: avatarToSend,
               chatWid: item.chatWid || undefined,
               text: item.text,
               recentCustomerBatch: item.recentCustomerBatch || [item.text],
@@ -1464,6 +1726,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
       body: JSON.stringify({
         browserId: bId,
         extVersion: EXT_VERSION,
+        scanCompleted: Boolean(isManualForceScan),
         activeRouteKeys,
         events: eventsToSend,
         debugInfo: debugLogs.length > 0 ? debugLogs : undefined,
@@ -1508,9 +1771,18 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
   }
 }
 
-setInterval(() => {
-  void pollAllBackgroundChatTabs(false);
-}, 1800);
+// 自适应随机抖动轮询（2.2s ~ 3.0s 错峰请求，保证 30+ 浏览器同时连接时流量平滑不撞车）
+function scheduleNextBackgroundPoll() {
+  const jitterMs = 2200 + Math.floor(Math.random() * 800);
+  setTimeout(async () => {
+    try {
+      await pollAllBackgroundChatTabs(false);
+    } finally {
+      scheduleNextBackgroundPoll();
+    }
+  }, jitterMs);
+}
+scheduleNextBackgroundPoll();
 
 try {
   chrome.alarms.create('relaydesk_keepalive', { periodInMinutes: 0.4 });

@@ -1,4 +1,4 @@
-/** 支持接入的平台类型 */
+/** 支持接入的平台类型（v0.8.0 界面聚焦 WhatsApp，底层保留 FB 扩展能力） */
 export type PlatformType = 'whatsapp' | 'fb_personal' | 'fb_page';
 
 /** 账号/会话的 AI 运行模式 */
@@ -6,6 +6,39 @@ export type AutomationMode = 'auto' | 'copilot' | 'paused';
 
 /** 会话队列优先级状态 */
 export type ConversationStatus = 'handoff' | 'draft_ready' | 'auto_active' | 'idle';
+
+/** 文件夹功能类别：
+ * - new_leads: 自动收集新客户（全软件限建 1 个，AI 不自动回复）
+ * - ai_reception: AI 接待夹（可建多个，仅此类别内客户来信触发 AI 自动接待）
+ * - default: 默认分类（系统内置唯一兜底夹，不可删除、不可新建，承接被删/清空夹子的客户，AI 不参与）
+ * - normal: 普通自定义分类夹（可建多个，AI 不参与）
+ */
+export type FolderCategory = 'new_leads' | 'ai_reception' | 'default' | 'normal';
+
+/** 左侧客户分类文件夹定义 */
+export interface CustomerFolder {
+  id: string;
+  name: string;
+  category: FolderCategory;
+  color: string;
+  icon: string;
+  order: number;
+  builtIn?: boolean;
+  /** 可选：该 AI 接待夹专属的附加/覆盖话术规则（为空则沿用账号默认规则） */
+  customSystemPrompt?: string;
+}
+
+/** 多浏览器错峰扫描实时进度 */
+export interface ScanProgressState {
+  active: boolean;
+  totalBrowsers: number;
+  completedBrowsers: number;
+  newCustomersCount: number;
+  aiPendingCount: number;
+  otherUnreadCount: number;
+  startedAt?: number;
+  finishedAt?: number;
+}
 
 /** 唯一路由键：[browserId]:[platform]:[accountId] */
 export type AccountRouteKey = string;
@@ -69,7 +102,7 @@ export interface ReplyDraft {
   targetLang: string;
 }
 
-/** 客户分类名单（已成交老客户 / 不接待黑名单） */
+/** 客户分类名单（兼容旧版配置迁移） */
 export interface CustomerListsConfig {
   closed: string[];
   blocked: string[];
@@ -82,8 +115,12 @@ export interface ConversationThread {
   platform: PlatformType;
   accountDisplayName: string;
   customerName: string;
+  /** 真实提取的带区号手机号，例如 +5511998887766 */
+  customerPhone?: string;
   chatWid?: string;
   customerAvatar?: string;
+  /** 所属文件夹 ID */
+  folderId?: string;
   status: ConversationStatus;
   modeOverride?: AutomationMode;
   handoffReason?: string;
@@ -94,7 +131,7 @@ export interface ConversationThread {
   drafts: ReplyDraft[];
 }
 
-/** 插件与主软件 WebSocket 通信事件 */
+/** 插件与主软件通信事件 */
 export type WsEvent =
   | {
       type: 'REGISTER_ACCOUNT';
@@ -106,6 +143,9 @@ export type WsEvent =
         routeKey: AccountRouteKey;
         customerId: string;
         customerName: string;
+        customerPhone?: string;
+        customerAvatar?: string;
+        chatWid?: string;
         text: string;
         hasMedia?: boolean;
         timestamp: number;
