@@ -25,7 +25,6 @@ import {
   Globe,
   CheckCircle2,
   Edit3,
-  ShieldAlert,
   MessageSquare,
   BookmarkPlus,
   Play,
@@ -375,7 +374,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.8.1'}
+                  v{envInfo?.appVersion || '0.8.2'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -733,19 +732,6 @@ export const App: React.FC = () => {
                       >
                         ▶ 立即启动自动接待
                       </button>
-                    </div>
-                  )}
-
-                {selectedThread.status === 'handoff' &&
-                  selectedThread.handoffReason && (
-                    <div className="bg-rose-500/15 border-b border-rose-500/40 px-5 py-2.5 flex items-center justify-between text-xs text-rose-200">
-                      <div className="flex items-center gap-2">
-                        <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                        <span>
-                          <strong>转人工提醒：</strong>
-                          {selectedThread.handoffReason}
-                        </span>
-                      </div>
                     </div>
                   )}
 

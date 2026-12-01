@@ -6,7 +6,6 @@ import {
 } from '@relaydesk/shared';
 import {
   X,
-  ShieldAlert,
   Copy,
   Check,
   Clock,
@@ -44,7 +43,6 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
   const [accountDisplayName, setAccountDisplayName] = useState<string>(
     account.displayName
   );
-  const [keywordInput, setKeywordInput] = useState('');
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -66,25 +64,6 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
       `已导入【${sourceAcc?.displayName || sourceRouteKey}】的规则模板，可在此基础上微调`
     );
     setTimeout(() => setCopiedNotice(null), 3500);
-  };
-
-  const addKeyword = () => {
-    const trimmed = keywordInput.trim();
-    if (!trimmed) return;
-    if (!formData.handoffKeywords.includes(trimmed)) {
-      setFormData({
-        ...formData,
-        handoffKeywords: [...formData.handoffKeywords, trimmed],
-      });
-    }
-    setKeywordInput('');
-  };
-
-  const removeKeyword = (kw: string) => {
-    setFormData({
-      ...formData,
-      handoffKeywords: formData.handoffKeywords.filter((k) => k !== kw),
-    });
   };
 
   const platformBadge =
@@ -469,14 +448,19 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-800">
-            <div className="bg-navy-950/70 border border-slate-800 rounded-xl p-4 space-y-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Clock className="w-4 h-4 text-mint-400" />
-                拟人化防封延迟 (全自动发送前随机等待)
+          <div className="pt-2 border-t border-slate-800">
+            <div className="bg-navy-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Clock className="w-4 h-4 text-mint-400" />
+                  拟人化防封延迟（AI 接待夹自动发送前随机等待时间）
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  注：是否由 AI 自动接待完全以客户是否在【AI接待】分类夹为准
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
                     最短延迟 (秒)
@@ -513,49 +497,6 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                     className="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white"
                   />
                 </div>
-              </div>
-            </div>
-
-            <div className="bg-navy-950/70 border border-rose-500/30 rounded-xl p-4 space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-rose-300">
-                <ShieldAlert className="w-4 h-4 text-rose-400" />
-                自动兜底熔断红线词 (命中即刻暂停自动发送)
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={keywordInput}
-                  onChange={(e) => setKeywordInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && addKeyword()}
-                  placeholder="输入敏感词 (如 refund / 退款)..."
-                  className="flex-1 bg-navy-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-400"
-                />
-                <button
-                  type="button"
-                  onClick={addKeyword}
-                  className="px-3 py-1.5 bg-rose-500/20 border border-rose-500/40 text-rose-200 rounded-lg text-xs hover:bg-rose-500/30 transition"
-                >
-                  添加
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {formData.handoffKeywords.map((kw) => (
-                  <span
-                    key={kw}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs bg-rose-500/15 border border-rose-500/30 text-rose-200"
-                  >
-                    {kw}
-                    <button
-                      type="button"
-                      onClick={() => removeKeyword(kw)}
-                      className="hover:text-white ml-0.5"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
               </div>
             </div>
           </div>
