@@ -1,5 +1,5 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.8.2';
+const EXT_VERSION = '0.8.3';
 
 let browserId = '';
 let lastConnectedOk = false;
@@ -892,7 +892,7 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.8.2',
+          extVersion: '0.8.3',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -1437,11 +1437,12 @@ function executeCommandOnTab(cmd) {
       for (const [rKey, tabId] of routeTabMap.entries()) {
         if (routePlatformMap.get(rKey) !== 'whatsapp') continue;
         try {
+          const maxMsgs = (routeScanConfigMap.get(rKey) && routeScanConfigMap.get(rKey).maxMessages) || 80;
           const res = await chrome.scripting.executeScript({
             target: { tabId },
             world: 'MAIN',
             func: inPageLookupCustomers,
-            args: [queries, 80],
+            args: [queries, maxMsgs],
           });
           const found = res?.[0]?.result;
           if (Array.isArray(found)) {
