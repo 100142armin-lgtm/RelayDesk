@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Cpu,
@@ -10,7 +10,19 @@ import {
   ShieldCheck,
   Sparkles,
   FolderOpen,
+  Lock,
 } from 'lucide-react';
+
+export interface ModelCatalogItem {
+  id: string;
+  label: string;
+  sizeGB: number;
+  minVramGB?: number;
+  minRamGB?: number;
+  hint: string;
+  status: 'ok' | 'warn' | 'locked';
+  reason?: string;
+}
 
 export interface EnvCheckResult {
   appVersion: string;
@@ -26,6 +38,7 @@ export interface EnvCheckResult {
     recommendedModel: string;
     tierLabel: string;
     recommendReason: string;
+    modelCatalog?: ModelCatalogItem[];
   };
   ollama: {
     installed: boolean;
@@ -58,7 +71,9 @@ export interface UpdateCheckResult {
     latestVersion: string;
     hasUpdate: boolean;
     downloadUrl: string;
+    updateZipUrl?: string;
     releaseNotes: string;
+    checkError?: string;
     manifestUrl: string;
   };
   ollama: {
@@ -73,25 +88,54 @@ interface Props {
   envInfo: EnvCheckResult | null;
   updateInfo: UpdateCheckResult | null;
   onRefreshEnv: () => Promise<void>;
-  onCheckUpdates: () => Promise<void>;
+  onCheckUpdates: () => Promise<UpdateCheckResult | null>;
   onClose: () => void;
 }
 
-const MODEL_CHOICES = [
+const FALLBACK_MODELS: ModelCatalogItem[] = [
+  {
+    id: 'qwen2.5:32b',
+    label: 'Qwen2.5-32B（旗舰天花板）',
+    sizeGB: 19.0,
+    hint: '适合 24GB+ 旗舰独显 / 32GB+ 苹果芯片，最聪明',
+    status: 'locked',
+    reason: '正在检测本机显存配置...',
+  },
+  {
+    id: 'qwen2.5:14b',
+    label: 'Qwen2.5-14B（高智商进阶）',
+    sizeGB: 9.0,
+    hint: '适合 12GB+ 独立显卡，复杂长规则理解更精准',
+    status: 'locked',
+    reason: '正在检测本机显存配置...',
+  },
+  {
+    id: 'gemma2:9b',
+    label: 'Gemma2-9B（葡/西/法语更地道）',
+    sizeGB: 5.8,
+    hint: '适合 8~12GB 独立显卡，拉丁语系表达自然',
+    status: 'ok',
+  },
   {
     id: 'qwen2.5:7b',
-    label: 'Qwen2.5-7B (主力旗舰 · 4.7 GB)',
+    label: 'Qwen2.5-7B（主力旗舰）',
+    sizeGB: 4.7,
     hint: '适合 8GB+ 独立显卡 / 16GB+ 苹果 M 芯片，效果最稳',
+    status: 'ok',
   },
   {
     id: 'qwen2.5:3b',
-    label: 'Qwen2.5-3B (轻薄独显 · 1.9 GB)',
+    label: 'Qwen2.5-3B（轻薄独显）',
+    sizeGB: 1.9,
     hint: '适合 4~6GB 入门独显，兼顾速度与流程精准度',
+    status: 'ok',
   },
   {
     id: 'qwen2.5:1.5b',
-    label: 'Qwen2.5-1.5B (极速轻量 · 1.0 GB)',
+    label: 'Qwen2.5-1.5B（极速轻量）',
+    sizeGB: 1.0,
     hint: '适合无独显普通办公本，纯 CPU 也能跑得动',
+    status: 'ok',
   },
 ];
 
@@ -118,18 +162,45 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   const [actionMsg, setActionMsg] = useState<string>('');
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
 
+  const sortedCatalog = useMemo(() => {
+    const raw =
+      envInfo?.hardware?.modelCatalog && envInfo.hardware.modelCatalog.length > 0
+        ? [...envInfo.hardware.modelCatalog]
+        : [...FALLBACK_MODELS];
+    const recId = envInfo?.hardware?.recommendedModel || '';
+    const statusWeight = (m: ModelCatalogItem) => {
+      if (m.id === recId && m.status !== 'locked') return 0;
+      if (m.status === 'ok') return 1;
+      if (m.status === 'warn') return 2;
+      return 3;
+    };
+    return raw.sort(
+      (a, b) => statusWeight(a) - statusWeight(b) || b.sizeGB - a.sizeGB
+    );
+  }, [envInfo]);
+
   useEffect(() => {
     if (envInfo?.hardware?.recommendedModel && !envInfo.activeInstalled) {
       setSelectedModel(envInfo.hardware.recommendedModel);
     } else if (envInfo?.activeModel?.id) {
-      setSelectedModel(envInfo.activeModel.id);
+      const currentEntry = sortedCatalog.find(
+        (c) => c.id === envInfo.activeModel.id
+      );
+      if (!currentEntry || currentEntry.status !== 'locked') {
+        setSelectedModel(envInfo.activeModel.id);
+      } else if (envInfo.hardware?.recommendedModel) {
+        setSelectedModel(envInfo.hardware.recommendedModel);
+      }
     }
-  }, [envInfo]);
+  }, [envInfo, sortedCatalog]);
 
   const isBusy =
     setupState.status !== 'idle' &&
     setupState.status !== 'done' &&
     setupState.status !== 'error';
+
+  const selectedEntry = sortedCatalog.find((m) => m.id === selectedModel);
+  const isSelectedLocked = selectedEntry?.status === 'locked';
 
   useEffect(() => {
     const timer = setInterval(async () => {
@@ -150,19 +221,31 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   }, [onRefreshEnv]);
 
   const handleOneClickSetup = async () => {
+    if (isSelectedLocked) {
+      setActionMsg(
+        `🔒 安全保护拦截：${selectedEntry?.reason || '当前电脑配置带不动该模型，请选择上方推荐模型'}`
+      );
+      return;
+    }
     setActionMsg('');
-    if (!envInfo?.ollama?.installed || !envInfo?.ollama?.running) {
-      await fetch('/api/system/install-ollama', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ autoPullModel: selectedModel }),
-      });
-    } else {
-      await fetch('/api/system/pull-model', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelId: selectedModel }),
-      });
+    const endpoint =
+      !envInfo?.ollama?.installed || !envInfo?.ollama?.running
+        ? '/api/system/install-ollama'
+        : '/api/system/pull-model';
+    const body =
+      endpoint === '/api/system/install-ollama'
+        ? { autoPullModel: selectedModel }
+        : { modelId: selectedModel };
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const r = await res.json();
+      if (r && r.started === false && r.reason) {
+        setActionMsg(`⚠️ ${r.reason}`);
+      }
     }
   };
 
@@ -185,13 +268,42 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
     setActionMsg(`✅ 已切换当前推理模型为 ${modelId}`);
   };
 
+  const handleManualCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setActionMsg('🔍 正在连接 GitHub 官方源检测新版本，请稍候...');
+    const fresh = await onCheckUpdates();
+    setCheckingUpdate(false);
+    if (!fresh) {
+      setActionMsg('⚠️ 检测失败：无法连接本地服务，请确认后台运行正常');
+      return;
+    }
+    if (fresh.app.checkError) {
+      setActionMsg(`⚠️ ${fresh.app.checkError}`);
+    } else if (fresh.app.hasUpdate) {
+      setActionMsg(
+        `🚀 发现新版本 v${fresh.app.latestVersion}！点击下方【一键热更新】即可自动覆盖升级并保留所有聊天与规则数据。`
+      );
+    } else {
+      const nowStr = new Date().toLocaleTimeString();
+      setActionMsg(
+        `✅ 检测完成（${nowStr}）：当前 v${fresh.app.currentVersion} 已是最新官方版本，无需更新！`
+      );
+    }
+  };
+
   const handleSelfUpdateApp = async () => {
-    if (!updateInfo?.app?.downloadUrl) return;
-    await fetch('/api/system/self-update', {
+    setActionMsg('');
+    const res = await fetch('/api/system/self-update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ downloadUrl: updateInfo.app.downloadUrl }),
+      body: JSON.stringify({}),
     });
+    if (res.ok) {
+      const r = await res.json();
+      if (r && r.started === false) {
+        setActionMsg(`⚠️ ${r.reason || '无法启动自动更新'}`);
+      }
+    }
   };
 
   return (
@@ -205,10 +317,10 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-white">
-                本地隐私 AI 引擎体检 · 一键安装与自动更新中心
+                本地隐私 AI 引擎体检 · 智能模型匹配与热更新中心
               </h2>
               <p className="text-xs text-slate-400">
-                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.6.6'}
+                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.7.0'}
               </p>
             </div>
           </div>
@@ -228,14 +340,14 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-mint-400 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" />
-                  本机硬件体检：{envInfo.hardware.tierLabel}
+                  本机硬件智能把关：{envInfo.hardware.tierLabel}
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  内存 {envInfo.hardware.ramGB} GB · {envInfo.hardware.cpuCores} 核 CPU
+                  系统内存 {envInfo.hardware.ramGB} GB · {envInfo.hardware.cpuCores} 核 CPU
                 </span>
               </div>
               <div className="text-xs text-slate-200">
-                显卡：<strong className="text-white">{envInfo.hardware.gpuName}</strong>
+                显卡识别：<strong className="text-white">{envInfo.hardware.gpuName}</strong>
                 {envInfo.hardware.vramGB > 0 && (
                   <span className="ml-2 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                     {envInfo.hardware.vramGB} GB 显存
@@ -246,12 +358,12 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 2. 一键安装与进度条 */}
+          {/* 2. 6 档模型列表（超配硬件自动解锁大模型，低配硬件自动上锁防卡死） */}
           <div className="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-white flex items-center gap-2">
                 <Download className="w-4 h-4 text-mint-400" />
-                一键部署本地 AI 引擎与模型
+                一键部署本地 AI 引擎与模型（共 6 档 · 智能硬件锁保护）
               </span>
               {envInfo?.ollama?.running ? (
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
@@ -267,34 +379,50 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </div>
 
             <div className="grid grid-cols-1 gap-2">
-              {MODEL_CHOICES.map((m) => {
+              {sortedCatalog.map((m) => {
                 const isInstalled = envInfo?.ollama?.installedModels?.some(
                   (im) => im.name === m.id || im.name.startsWith(`${m.id}:`)
                 );
                 const isActive = envInfo?.activeModel?.id === m.id;
                 const isRec = envInfo?.hardware?.recommendedModel === m.id;
+                const isLocked = m.status === 'locked';
+                const isWarn = m.status === 'warn';
+
                 return (
                   <label
                     key={m.id}
-                    onClick={() => !isBusy && setSelectedModel(m.id)}
-                    className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
-                      selectedModel === m.id
-                        ? 'bg-mint-400/10 border-mint-400/60'
-                        : 'bg-navy-900 border-slate-800 hover:border-slate-700'
+                    onClick={() => {
+                      if (isBusy) return;
+                      if (isLocked) {
+                        setActionMsg(
+                          `🔒 已为您自动把关拦截：【${m.label}】${m.reason || '超出本机显卡/内存承载上限，强行安装会导致电脑严重卡死'}`
+                        );
+                        return;
+                      }
+                      setSelectedModel(m.id);
+                    }}
+                    className={`flex items-center justify-between p-3 rounded-xl border transition ${
+                      isLocked
+                        ? 'bg-navy-950/60 border-slate-800/60 opacity-60 cursor-not-allowed'
+                        : selectedModel === m.id
+                        ? 'bg-mint-400/10 border-mint-400/60 cursor-pointer'
+                        : 'bg-navy-900 border-slate-800 hover:border-slate-700 cursor-pointer'
                     }`}
                   >
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <div className="space-y-0.5 pr-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-white">
                         <input
                           type="radio"
-                          checked={selectedModel === m.id}
-                          onChange={() => setSelectedModel(m.id)}
-                          disabled={isBusy}
+                          checked={selectedModel === m.id && !isLocked}
+                          onChange={() => !isLocked && setSelectedModel(m.id)}
+                          disabled={isBusy || isLocked}
                         />
-                        <span>{m.label}</span>
-                        {isRec && (
+                        <span>
+                          {m.label} · {m.sizeGB} GB
+                        </span>
+                        {isRec && !isLocked && (
                           <span className="px-1.5 py-0.5 text-[10px] rounded bg-mint-400/20 text-mint-300 border border-mint-400/40">
-                            硬件推荐
+                            ★ 本机最佳推荐
                           </span>
                         )}
                         {isActive && (
@@ -302,10 +430,30 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                             当前使用中
                           </span>
                         )}
+                        {isWarn && (
+                          <span className="px-1.5 py-0.5 text-[10px] rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            ⚠ 显存略紧
+                          </span>
+                        )}
+                        {isLocked && (
+                          <span className="px-1.5 py-0.5 text-[10px] rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1">
+                            <Lock className="w-2.5 h-2.5" />
+                            电脑带不动（已锁定）
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400 pl-5">{m.hint}</div>
+                      {m.reason && (
+                        <div
+                          className={`text-[11px] pl-5 ${
+                            isLocked ? 'text-rose-400/90' : 'text-amber-300/90'
+                          }`}
+                        >
+                          {isLocked ? `🔒 ${m.reason}` : `⚠️ ${m.reason}`}
+                        </div>
+                      )}
                     </div>
-                    {isInstalled && !isActive && (
+                    {isInstalled && !isActive && !isLocked && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -351,7 +499,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
 
             <button
               type="button"
-              disabled={isBusy}
+              disabled={isBusy || isSelectedLocked}
               onClick={handleOneClickSetup}
               className="w-full py-2.5 rounded-xl bg-mint-400 text-navy-950 font-bold text-sm hover:opacity-95 disabled:opacity-50 transition flex items-center justify-center gap-2"
             >
@@ -364,7 +512,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* 3. 若同目录存在离线模型包，仅显示自动识别状态提示 */}
+          {/* 3. 若同目录存在离线模型包 */}
           {envInfo?.ollama?.offlineModelsDir && (
             <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-emerald-300">
               <HardDrive className="w-4 h-4 shrink-0" />
@@ -372,41 +520,46 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 4. 浏览器插件安装 1 步引导（仅需操作一次） */}
+          {/* 4. 浏览器插件安装与升级说明 */}
           <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-xl p-3.5 text-xs text-indigo-200 space-y-1">
             <div className="font-bold text-white flex items-center gap-1.5">
               <FolderOpen className="w-3.5 h-3.5 text-indigo-300" />
-              最后一步（首次使用操作一次）：加载 Chrome 浏览器插件
+              浏览器插件安装与热更新说明
             </div>
             <div className="text-indigo-200/90 leading-relaxed">
-              打开 Chrome 浏览器地址栏输入 <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300">chrome://extensions/</code> → 打开右上角「开发者模式」→ 把安装包里的 <strong className="text-white">2-浏览器插件\RelayDesk-Chrome-Extension</strong> 文件夹拖进去即可。
+              • <strong>首次安装：</strong>打开浏览器 <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300">chrome://extensions/</code> → 开启右上角「开发者模式」→ 将目录内的 <strong className="text-white">2-浏览器插件\RelayDesk-Chrome-Extension</strong> 文件夹拖入即可。
+              <br />
+              • <strong>软件更新后：</strong>主软件热更新会自动覆盖本地插件文件夹，只需在 <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300">chrome://extensions/</code> 点一下插件卡片上的「↻ 刷新」图标即刻升至新版，无需重装！
             </div>
           </div>
 
-          {/* 5. 官方引擎安全补丁 & 软件自动更新 */}
+          {/* 5. 官方引擎安全补丁 & 软件一键热更新 */}
           <div className="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                安全组件与软件自动更新检测
+                安全组件与软件一键热更新检测
               </span>
               <button
                 type="button"
-                onClick={async () => {
-                  setCheckingUpdate(true);
-                  await onCheckUpdates();
-                  setCheckingUpdate(false);
-                }}
-                className="text-xs text-mint-400 hover:underline flex items-center gap-1"
+                disabled={checkingUpdate}
+                onClick={handleManualCheckUpdate}
+                className="px-3 py-1 rounded-lg bg-mint-400/15 border border-mint-400/40 text-xs text-mint-300 hover:bg-mint-400 hover:text-navy-950 font-semibold transition flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                立即检测官方新版
+                {checkingUpdate ? '正在检测 GitHub...' : '立即检测官方新版'}
               </button>
             </div>
 
+            {actionMsg && (
+              <div className="text-xs px-3 py-2 rounded-lg bg-mint-400/15 border border-mint-400/30 text-mint-300">
+                {actionMsg}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-lg bg-navy-900 border border-slate-800 space-y-1.5">
-                <div className="text-slate-400">Ollama 底层 AI 引擎（防官方漏洞/BUG）</div>
+                <div className="text-slate-400">Ollama 底层 AI 引擎</div>
                 <div className="text-white font-semibold">
                   当前：v{updateInfo?.ollama?.localVersion || envInfo?.ollama?.localVersion || '未装'}
                   {updateInfo?.ollama?.latestVersion && (
@@ -430,9 +583,9 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               </div>
 
               <div className="p-3 rounded-lg bg-navy-900 border border-slate-800 space-y-1.5">
-                <div className="text-slate-400">RelayDesk 工作台软件版本</div>
+                <div className="text-slate-400">RelayDesk 工作台软件版本（免删旧包原地热更新）</div>
                 <div className="text-white font-semibold">
-                  当前：v{envInfo?.appVersion || '0.6.6'}
+                  当前：v{envInfo?.appVersion || '0.7.0'}
                   {updateInfo?.app?.latestVersion && (
                     <span className="ml-2 text-slate-400 font-normal">
                       / 在线最新：v{updateInfo.app.latestVersion}
@@ -446,20 +599,16 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                     onClick={handleSelfUpdateApp}
                     className="w-full py-1.5 rounded-lg bg-mint-400 text-navy-950 font-bold hover:opacity-95"
                   >
-                    🚀 发现新版 v{updateInfo.app.latestVersion}，一键下载更新
+                    🚀 发现新版 v{updateInfo.app.latestVersion}，一键原地热更新并重启
                   </button>
+                ) : updateInfo?.app?.checkError ? (
+                  <div className="text-[11px] text-amber-400">{updateInfo.app.checkError}</div>
                 ) : (
                   <div className="text-[11px] text-emerald-400">✓ 当前已是最新版本</div>
                 )}
               </div>
             </div>
           </div>
-
-          {actionMsg && (
-            <div className="text-xs px-3 py-2 rounded-lg bg-mint-400/15 border border-mint-400/30 text-mint-300">
-              {actionMsg}
-            </div>
-          )}
         </div>
       </div>
     </div>

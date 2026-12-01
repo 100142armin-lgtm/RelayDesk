@@ -1,7 +1,9 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
+const EXT_VERSION = '0.7.0';
 
 let browserId = '';
 let lastConnectedOk = false;
+let pollInFlight = false;
 const routeTabMap = new Map();
 const executedCmdIds = new Set();
 const reportedMsgMap = new Map(); // routeKey::customerId -> histSig
@@ -681,12 +683,14 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
           const allChats = store.ChatCollection.getModelsArray() || [];
           totalChatsInMemory = allChats.length;
 
-          // 按最后消息时间倒序遍历最近活跃聊天
+          // 按最后消息时间倒序遍历最近活跃聊天（扩展至 150 个会话，防止高并发漏抓）
           const sortedChats = [...allChats].sort(
             (a, b) => Number(b?.t || 0) - Number(a?.t || 0)
           );
+          const recentActiveCutoff = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000);
+          let validPrivateIdx = 0;
 
-          for (const chat of sortedChats.slice(0, 60)) {
+          for (const chat of sortedChats.slice(0, 150)) {
             if (!chat) continue;
             const wid = String(chat.id?._serialized || chat.id || '');
             if (!wid) continue;
@@ -712,6 +716,7 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
                 wid.split('@')[0]
             );
             if (isExcludedChatName(customerName)) continue;
+            validPrivateIdx += 1;
 
             const unreadNum = Number(chat.unreadCount || 0);
             const msgModels = chat.msgs?.getModelsArray?.() || [];
@@ -752,11 +757,15 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
             const lastTurn = rawTurns[rawTurns.length - 1];
             const lastSenderIsCustomer = lastTurn.sender === 'customer';
 
-            // 后台自动无感捕获：未读数 > 0 且最后一条来自客户（不触碰任何界面）
-            // 手动点击「扫描待回复客户」时：额外包含近期（最近 15 个会话）未回复的私聊客户
+            // 4层防漏单捕获：
+            // 1) 未读数 > 0 或标记未读 (unreadNum === -1) 且最后一条来自客户；
+            // 2) 最近前 50 个 48 小时内活跃私聊，即使未读红点被手机或第三方插件清掉，只要最后一句是客户发的也兜底上报（由主软件签名去重防重发）；
+            // 3) 手动扫描或刚连上自动扫描时，前 80 个未回复私聊全量纳入
+            const isRecentActive = Number(chat.t || 0) >= recentActiveCutoff;
             const isEligible =
-              (unreadNum > 0 && lastSenderIsCustomer) ||
-              (forceOpenUnread && lastSenderIsCustomer && memorySampleNames.length <= 15);
+              ((unreadNum > 0 || unreadNum === -1) && lastSenderIsCustomer) ||
+              (lastSenderIsCustomer && validPrivateIdx <= 50 && isRecentActive) ||
+              (forceOpenUnread && lastSenderIsCustomer && validPrivateIdx <= 80);
 
             if (!isEligible) continue;
 
@@ -796,10 +805,10 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         platform: 'whatsapp',
         avatarUrl: selfAvatarUrl || undefined,
         openChat: parsedMain.openChat || null,
-        memoryUnreadChats: memoryUnreadChats.slice(0, 10),
+        memoryUnreadChats: memoryUnreadChats.slice(0, 80),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.6.6',
+          extVersion: '0.7.0',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -1274,6 +1283,16 @@ function executeCommandOnTab(cmd) {
 }
 
 async function pollAllBackgroundChatTabs(isManualForceScan = false) {
+  if (pollInFlight && !isManualForceScan) {
+    return {
+      ok: lastConnectedOk,
+      connected: lastConnectedOk,
+      chatTabCount: routeTabMap.size,
+      activeRouteKeys: Array.from(routeTabMap.keys()),
+    };
+  }
+  pollInFlight = true;
+  try {
   const bId = await getOrCreateBrowserId();
   let allTabs = [];
   try {
@@ -1284,6 +1303,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
 
   const activeRouteKeys = [];
   const eventsToSend = [];
+  const pendingAckMap = new Map();
   const debugLogs = [];
 
   for (const tab of allTabs) {
@@ -1355,13 +1375,14 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
           : item.text;
         const prevSig = reportedMsgMap.get(sigKey);
         if (isManualForceScan || prevSig !== histSig) {
-          reportedMsgMap.set(sigKey, histSig);
+          pendingAckMap.set(sigKey, histSig);
           eventsToSend.push({
             type: 'INCOMING_MESSAGE',
             payload: {
               routeKey: rKey,
               customerId: item.customerId,
               customerName: item.customerName,
+              chatWid: item.chatWid || undefined,
               text: item.text,
               recentCustomerBatch: item.recentCustomerBatch || [item.text],
               chatHistory: item.chatHistory,
@@ -1381,6 +1402,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
       openChat.customerId &&
       !emittedCustomers.has(openChat.customerId)
     ) {
+      const knownWid = customerWidMap.get(`${rKey}::${openChat.customerId}`) || undefined;
       if (openChat.lastSenderIsCustomer && openChat.text) {
         const sigKey = `${rKey}::${openChat.customerId}`;
         if ((pendingSendCooldownMap.get(sigKey) || 0) > Date.now()) {
@@ -1394,13 +1416,14 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
           : openChat.text;
         const prevSig = reportedMsgMap.get(sigKey);
         if (isManualForceScan || prevSig !== histSig) {
-          reportedMsgMap.set(sigKey, histSig);
+          pendingAckMap.set(sigKey, histSig);
           eventsToSend.push({
             type: 'INCOMING_MESSAGE',
             payload: {
               routeKey: rKey,
               customerId: openChat.customerId,
               customerName: openChat.customerName,
+              chatWid: knownWid,
               text: openChat.text,
               recentCustomerBatch: openChat.recentCustomerBatch || [openChat.text],
               chatHistory: openChat.chatHistory,
@@ -1421,6 +1444,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
             routeKey: rKey,
             customerId: openChat.customerId,
             customerName: openChat.customerName,
+            chatWid: knownWid,
             chatHistory: openChat.chatHistory,
             timestamp: Date.now(),
           },
@@ -1439,6 +1463,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         browserId: bId,
+        extVersion: EXT_VERSION,
         activeRouteKeys,
         events: eventsToSend,
         debugInfo: debugLogs.length > 0 ? debugLogs : undefined,
@@ -1446,6 +1471,11 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
     });
     if (res.ok) {
       const data = await res.json();
+      if (data && data.ok !== false) {
+        for (const [k, v] of pendingAckMap.entries()) {
+          reportedMsgMap.set(k, v);
+        }
+      }
       updateBadge(true);
       if (data.routeScanConfigs && typeof data.routeScanConfigs === 'object') {
         for (const [rk, cfg] of Object.entries(data.routeScanConfigs)) {
@@ -1473,6 +1503,9 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
     chatTabCount: activeRouteKeys.length,
     activeRouteKeys,
   };
+  } finally {
+    pollInFlight = false;
+  }
 }
 
 setInterval(() => {

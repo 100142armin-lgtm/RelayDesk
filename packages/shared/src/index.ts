@@ -69,6 +69,12 @@ export interface ReplyDraft {
   targetLang: string;
 }
 
+/** 客户分类名单（已成交老客户 / 不接待黑名单） */
+export interface CustomerListsConfig {
+  closed: string[];
+  blocked: string[];
+}
+
 /** 统一工作台中的会话摘要 */
 export interface ConversationThread {
   conversationId: string;
@@ -76,6 +82,7 @@ export interface ConversationThread {
   platform: PlatformType;
   accountDisplayName: string;
   customerName: string;
+  chatWid?: string;
   customerAvatar?: string;
   status: ConversationStatus;
   modeOverride?: AutomationMode;

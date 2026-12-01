@@ -4,10 +4,12 @@ import {
   AutomationMode,
   ConnectedAccount,
   ConversationThread,
+  CustomerListsConfig,
   PlatformType,
   ReplyDraft,
 } from '@relaydesk/shared';
 import { AccountRuleModal } from './components/AccountRuleModal';
+import { CustomerListModal } from './components/CustomerListModal';
 import {
   SetupAndUpdateModal,
   EnvCheckResult,
@@ -25,9 +27,7 @@ import {
   Edit3,
   Layers,
   ShieldAlert,
-  Zap,
   MessageSquare,
-  PlusCircle,
   BookmarkPlus,
   Filter,
   Play,
@@ -37,6 +37,9 @@ import {
   Trash2,
   Search,
   RefreshCw,
+  Users,
+  Star,
+  Ban,
 } from 'lucide-react';
 
 interface ConnectionStats {
@@ -45,7 +48,11 @@ interface ConnectionStats {
   waCount: number;
   fbCount: number;
   rawPluginSockets: number;
+  appVersion?: string;
+  outdatedPlugins?: { browserId: string; version: string }[];
 }
+
+const BASE_DESIGN_WIDTH = 1420;
 
 export const App: React.FC = () => {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
@@ -73,17 +80,38 @@ export const App: React.FC = () => {
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [onlyActionNeeded, setOnlyActionNeeded] = useState<boolean>(false);
 
-  // 独立账号规则弹窗 & 模型中心弹窗
+  // 独立账号规则弹窗 & 模型中心弹窗 & 客户名单弹窗
   const [editingRuleRouteKey, setEditingRuleRouteKey] = useState<string | null>(
     null
   );
   const [showModelHub, setShowModelHub] = useState<boolean>(false);
+  const [showCustomerLists, setShowCustomerLists] = useState<boolean>(false);
+  const [customerLists, setCustomerLists] = useState<CustomerListsConfig>({
+    closed: [],
+    blocked: [],
+  });
+  const [pluginBannerDismissed, setPluginBannerDismissed] =
+    useState<boolean>(false);
+  const [winWidth, setWinWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : BASE_DESIGN_WIDTH
+  );
   const [envInfo, setEnvInfo] = useState<EnvCheckResult | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [activeModel, setActiveModel] = useState<{ id: string; name: string }>({
     id: 'qwen2.5:7b',
     name: 'Qwen2.5:7B (本地主力)',
   });
+
+  useEffect(() => {
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const uiScale =
+    winWidth < BASE_DESIGN_WIDTH
+      ? Math.max(0.45, winWidth / BASE_DESIGN_WIDTH)
+      : 1;
 
   const refreshEnvCheck = async (autoOpenIfNeeded = false) => {
     try {
@@ -101,14 +129,16 @@ export const App: React.FC = () => {
     } catch {}
   };
 
-  const checkForUpdates = async () => {
+  const checkForUpdates = async (): Promise<UpdateCheckResult | null> => {
     try {
       const res = await fetch('/api/system/check-updates');
       if (res.ok) {
         const data: UpdateCheckResult = await res.json();
         setUpdateInfo(data);
+        return data;
       }
     } catch {}
+    return null;
   };
 
   useEffect(() => {
@@ -168,6 +198,12 @@ export const App: React.FC = () => {
               setAccounts(p.accounts || []);
               setAccountRules(p.accountRules || {});
               setThreads(p.threads || []);
+              if (p.customerLists) {
+                setCustomerLists({
+                  closed: p.customerLists.closed || [],
+                  blocked: p.customerLists.blocked || [],
+                });
+              }
               if (p.stats) setStats(p.stats);
             }
           } catch (e) {
@@ -331,10 +367,32 @@ export const App: React.FC = () => {
     );
   };
 
+  const totalListCount =
+    (customerLists.closed?.length || 0) + (customerLists.blocked?.length || 0);
+
+  const getThreadBestIdentifier = (t: ConversationThread) => {
+    const widUser = (t.chatWid || '').split('@')[0].replace(/\D/g, '');
+    if (widUser.length >= 7) return `+${widUser}`;
+    return t.customerName;
+  };
+
   return (
-    <div className="h-screen w-screen min-w-[1180px] flex flex-col bg-navy-950 text-slate-100 overflow-x-auto">
+    <div className="w-screen h-screen overflow-hidden bg-navy-950">
+    <div
+      style={
+        uiScale < 1
+          ? {
+              width: `${100 / uiScale}vw`,
+              height: `${100 / uiScale}vh`,
+              transform: `scale(${uiScale})`,
+              transformOrigin: 'top left',
+            }
+          : { width: '100vw', height: '100vh' }
+      }
+      className="flex flex-col bg-navy-950 text-slate-100 overflow-hidden"
+    >
       {/* 顶部：真实健康状态栏 + 全局【启动 / 停止】主按钮 */}
-      <header className="h-15 py-2 bg-navy-900 border-b border-slate-800 px-5 flex items-center justify-between gap-3 shrink-0 whitespace-nowrap">
+      <header className="h-15 py-2 bg-navy-900 border-b border-slate-800 px-4 flex items-center justify-between gap-2.5 shrink-0 whitespace-nowrap">
         <div className="flex items-center gap-3">
           <img
             src="/icon.png"
@@ -347,7 +405,7 @@ export const App: React.FC = () => {
                 RelayDesk
               </span>
               <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                v{envInfo?.appVersion || '0.6.6'}
+                v{envInfo?.appVersion || '0.7.0'}
               </span>
               <span
                 className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -438,8 +496,22 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* 右侧：全局【启动 / 停止】主控按钮 + 【扫描待回复客户】按钮 */}
+        {/* 右侧：名单管理 + 全局【启动 / 停止】主控按钮 + 【扫描待回复客户】按钮 */}
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowCustomerLists(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-navy-950 border border-slate-700 text-slate-200 hover:border-mint-400/60 hover:text-mint-300 transition"
+            title="一键打开已成交客户名单与不接待黑名单管理窗口"
+          >
+            <Users className="w-3.5 h-3.5 text-mint-400" />
+            名单管理
+            {totalListCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-mint-400/20 text-mint-300 text-[10px] font-mono">
+                {totalListCount}
+              </span>
+            )}
+          </button>
+
           <button
             onClick={handleToggleSystemRunning}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition shadow-lg ${
@@ -489,6 +561,41 @@ export const App: React.FC = () => {
           )}
         </div>
       </header>
+
+      {/* 插件版本过旧提示横幅 */}
+      {!pluginBannerDismissed &&
+        stats.outdatedPlugins &&
+        stats.outdatedPlugins.length > 0 && (
+          <div className="bg-amber-500/15 border-b border-amber-500/40 px-5 py-2 flex items-center justify-between gap-3 text-xs text-amber-200 shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                检测到浏览器插件仍为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.7.0'}）。本地插件文件夹已同步更新，请在浏览器打开{' '}
+                <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300 font-mono">
+                  chrome://extensions/
+                </code>{' '}
+                点击 RelayDesk 插件右下角的 <strong>「↻ 刷新图标」</strong> 即可一键生效！
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText('chrome://extensions/');
+                  showToast('📋 已复制 chrome://extensions/ ，粘贴到浏览器地址栏回车点 ↻ 即可');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 text-navy-950 font-bold hover:opacity-95"
+              >
+                复制扩展页地址
+              </button>
+              <button
+                onClick={() => setPluginBannerDismissed(true)}
+                className="px-2 py-1 rounded-lg text-slate-300 hover:text-white"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* 顶部轻提示 Toast */}
       {toastMsg && (
@@ -793,6 +900,42 @@ export const App: React.FC = () => {
                       title="一键复制整个聊天记录"
                     >
                       📋 复制对话记录
+                    </button>
+                    <button
+                      onClick={() => {
+                        const identifier = getThreadBestIdentifier(selectedThread);
+                        sendAction('ADD_TO_CUSTOMER_LIST', {
+                          listType: 'closed',
+                          identifier,
+                          conversationId: selectedThread.conversationId,
+                        });
+                        showToast(
+                          `⭐ 已将【${identifier}】加入已成交名单，AI 将不再自动回复该客户`
+                        );
+                      }}
+                      className="text-xs px-2.5 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 flex items-center gap-1 transition"
+                      title="将该客户加入【已成交/老客户】名单，暂停 AI 自动回复，改为人工跟进"
+                    >
+                      <Star className="w-3 h-3" />
+                      设为已成交
+                    </button>
+                    <button
+                      onClick={() => {
+                        const identifier = getThreadBestIdentifier(selectedThread);
+                        sendAction('ADD_TO_CUSTOMER_LIST', {
+                          listType: 'blocked',
+                          identifier,
+                          conversationId: selectedThread.conversationId,
+                        });
+                        showToast(
+                          `🚫 已将【${identifier}】加入不接待名单，后续来信将自动静默忽略`
+                        );
+                      }}
+                      className="text-xs px-2.5 py-0.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 flex items-center gap-1 transition"
+                      title="将该人员加入【不接待/骂人/凑热闹】黑名单，后续消息直接忽略不回复"
+                    >
+                      <Ban className="w-3 h-3" />
+                      设为不接待
                     </button>
                   </div>
                 </div>
@@ -1228,6 +1371,21 @@ export const App: React.FC = () => {
           onClose={() => setShowModelHub(false)}
         />
       )}
+
+      {/* 弹窗 3：一键客户分流名单（已成交老客户 / 不接待黑名单） */}
+      {showCustomerLists && (
+        <CustomerListModal
+          customerLists={customerLists}
+          onSave={(lists) => {
+            sendAction('SAVE_CUSTOMER_LISTS', lists);
+            showToast(
+              `✅ 名单已保存：已成交 ${lists.closed.length} 人 · 不接待 ${lists.blocked.length} 人`
+            );
+          }}
+          onClose={() => setShowCustomerLists(false)}
+        />
+      )}
+    </div>
     </div>
   );
 };
