@@ -22,6 +22,7 @@ import {
   User,
   CheckSquare,
   X,
+  GripVertical,
 } from 'lucide-react';
 
 const PRESET_COLORS = [
@@ -112,6 +113,8 @@ export const FolderSidebar: React.FC<Props> = ({
   });
   const [checkedConvIds, setCheckedConvIds] = useState<Set<string>>(new Set());
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
+  const [draggedFolderId, setDraggedFolderId] = useState<string | null>(null);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
 
   // 顶层 Portal 悬浮菜单锚点状态（彻底脱离卡片 overflow 裁切与层级遮挡）
   const [folderMenuState, setFolderMenuState] = useState<{
@@ -466,8 +469,9 @@ export const FolderSidebar: React.FC<Props> = ({
 
       {/* 2. 分类文件夹工具栏 */}
       <div className="px-3 py-2 border-b border-slate-800 bg-navy-950/60 flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-slate-200">
-          客户分类文件夹 ({folders.length})
+        <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+          <span>客户分类文件夹 ({folders.length})</span>
+          <span className="text-[10px] font-normal text-slate-400">· 可拖动排序</span>
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -578,13 +582,59 @@ export const FolderSidebar: React.FC<Props> = ({
           const latestThread = list[0];
           const latestMsg = latestThread?.messages[latestThread.messages.length - 1];
 
+          const isDraggingThis = draggedFolderId === folder.id;
+          const isDropTarget =
+            dragOverFolderId === folder.id &&
+            draggedFolderId !== null &&
+            draggedFolderId !== folder.id;
+
           return (
             <div
               key={folder.id}
-              className="rounded-xl overflow-hidden border border-slate-800/90 bg-navy-950/70 shadow-sm"
+              onDragOver={(e) => {
+                if (!draggedFolderId || draggedFolderId === folder.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverFolderId !== folder.id) {
+                  setDragOverFolderId(folder.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverFolderId === folder.id) setDragOverFolderId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const srcId = draggedFolderId || e.dataTransfer.getData('text/plain');
+                setDraggedFolderId(null);
+                setDragOverFolderId(null);
+                if (!srcId || srcId === folder.id) return;
+                const currentIds = folders.map((f) => f.id);
+                const fromIdx = currentIds.indexOf(srcId);
+                const toIdx = currentIds.indexOf(folder.id);
+                if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+                const nextIds = [...currentIds];
+                const [moved] = nextIds.splice(fromIdx, 1);
+                nextIds.splice(toIdx, 0, moved);
+                sendAction('REORDER_FOLDERS', { orderedIds: nextIds });
+              }}
+              className={`rounded-xl overflow-hidden border bg-navy-950/70 shadow-sm transition ${
+                isDropTarget
+                  ? 'border-mint-400 ring-2 ring-mint-400/50'
+                  : 'border-slate-800/90'
+              } ${isDraggingThis ? 'opacity-50' : ''}`}
             >
-              {/* 文件夹头部条（无 filter 干扰图层，菜单通过 Portal 挂载到顶层 body） */}
+              {/* 文件夹头部条（支持拖拽自由排序；菜单通过 Portal 挂载到顶层 body） */}
               <div
+                draggable
+                onDragStart={(e) => {
+                  setDraggedFolderId(folder.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', folder.id);
+                }}
+                onDragEnd={() => {
+                  setDraggedFolderId(null);
+                  setDragOverFolderId(null);
+                }}
                 onClick={() =>
                   setExpandedFolders((prev) => ({
                     ...prev,
@@ -595,9 +645,11 @@ export const FolderSidebar: React.FC<Props> = ({
                   backgroundColor: `${folder.color}22`,
                   borderLeft: `4px solid ${folder.color}`,
                 }}
-                className="px-2.5 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
+                title="点击展开/收起；按住可上下自由拖动调整分类夹顺序"
+                className="px-2.5 py-2.5 cursor-grab active:cursor-grabbing hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
               >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <GripVertical className="w-3.5 h-3.5 text-slate-500/80 shrink-0" />
                   <div className="relative w-9 h-9 rounded-xl bg-navy-950/80 border border-white/10 flex items-center justify-center text-lg shrink-0">
                     <span>{folder.icon || '📁'}</span>
                     {unreadMembers.length > 0 && (

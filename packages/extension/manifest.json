@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RelayDesk Connector",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "Connect WhatsApp Web, Facebook Messenger, and Meta Business Suite to your local RelayDesk AI Hub.",
   "icons": {
     "16": "icons/icon16.png",
@@ -11,8 +11,8 @@
   },
   "permissions": ["storage", "tabs", "scripting", "alarms"],
   "host_permissions": [
-    "http://127.0.0.1/*",
-    "http://localhost/*",
+    "http://127.0.0.1:23333/*",
+    "http://localhost:23333/*",
     "https://web.whatsapp.com/*",
     "https://www.messenger.com/*",
     "https://www.facebook.com/*",
@@ -34,7 +34,7 @@
     }
   ],
   "action": {
-    "default_title": "RelayDesk 矩阵连接器 v0.8.4",
+    "default_title": "RelayDesk 矩阵连接器 v0.8.5",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

@@ -1,5 +1,5 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.8.4';
+const EXT_VERSION = '0.8.5';
 
 let browserId = '';
 let lastConnectedOk = false;
@@ -777,22 +777,45 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
             const unreadNum = Number(chat.unreadCount || 0);
             let msgModels = chat.msgs?.getModelsArray?.() || [];
 
-            // 冷未读补齐：较早的未读会话在没点开前 msgs 可能为空，深度扫描时自动拉取历史避免漏扫
+            // 历史消息深度补齐：WhatsApp 内存里未点开的会话经常只有 0~1 条预览消息；
+            // 只要该会话是未读或最后一句来自客户且当前加载不足 15 条，无论后台轮询还是手动扫描都自动拉全历史，彻底杜绝 AI 失忆重问
             const lastKeyFromCustomer = chat.lastReceivedKey?.fromMe === false;
+            const lastLoadedFromMe =
+              msgModels.length > 0
+                ? Boolean(msgModels[msgModels.length - 1]?.id?.fromMe ?? msgModels[msgModels.length - 1]?.fromMe)
+                : false;
+            const looksCustomerWaiting =
+              unreadNum > 0 ||
+              unreadNum === -1 ||
+              lastKeyFromCustomer ||
+              (msgModels.length > 0 && !lastLoadedFromMe);
+            const hydrateCache = (window.__RD_HYDRATED_AT__ = window.__RD_HYDRATED_AT__ || new Map());
+            const lastHydratedAt = Number(hydrateCache.get(wid) || 0);
+            const hydrateCooldownMs = forceOpenUnread ? 30000 : 300000;
+            const maxHydratePerScan = forceOpenUnread ? 16 : 6;
+            const isRecentForHydrate =
+              Number(chat.t || 0) >= recentActiveCutoff || unreadNum > 0 || unreadNum === -1;
+
             if (
-              forceOpenUnread &&
-              msgModels.length === 0 &&
-              (unreadNum > 0 || unreadNum === -1 || lastKeyFromCustomer) &&
-              hydratedColdCount < 12 &&
+              looksCustomerWaiting &&
+              isRecentForHydrate &&
+              msgModels.length < 15 &&
+              Date.now() - lastHydratedAt > hydrateCooldownMs &&
+              hydratedColdCount < maxHydratePerScan &&
               typeof store?.LoadMessages?.loadEarlierMsgs === 'function'
             ) {
               hydratedColdCount += 1;
+              hydrateCache.set(wid, Date.now());
               try {
-                await Promise.race([
-                  store.LoadMessages.loadEarlierMsgs(chat),
-                  new Promise((r) => setTimeout(r, 350)),
-                ]);
-                msgModels = chat.msgs?.getModelsArray?.() || [];
+                for (let pass = 0; pass < 2; pass++) {
+                  const beforeLen = msgModels.length;
+                  await Promise.race([
+                    store.LoadMessages.loadEarlierMsgs(chat),
+                    new Promise((r) => setTimeout(r, 900)),
+                  ]);
+                  msgModels = chat.msgs?.getModelsArray?.() || [];
+                  if (msgModels.length >= 15 || msgModels.length <= beforeLen) break;
+                }
               } catch {}
             }
 
@@ -892,7 +915,7 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.8.4',
+          extVersion: '0.8.5',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -1374,13 +1397,17 @@ async function inPageLookupCustomers(queries, maxMsgsLimit = 80) {
       if (!matchedQuery) continue;
 
       let msgModels = chat.msgs?.getModelsArray?.() || [];
-      if (msgModels.length === 0 && typeof store?.LoadMessages?.loadEarlierMsgs === 'function') {
+      if (msgModels.length < 20 && typeof store?.LoadMessages?.loadEarlierMsgs === 'function') {
         try {
-          await Promise.race([
-            store.LoadMessages.loadEarlierMsgs(chat),
-            new Promise((r) => setTimeout(r, 400)),
-          ]);
-          msgModels = chat.msgs?.getModelsArray?.() || [];
+          for (let pass = 0; pass < 2; pass++) {
+            const beforeLen = msgModels.length;
+            await Promise.race([
+              store.LoadMessages.loadEarlierMsgs(chat),
+              new Promise((r) => setTimeout(r, 1000)),
+            ]);
+            msgModels = chat.msgs?.getModelsArray?.() || [];
+            if (msgModels.length >= 20 || msgModels.length <= beforeLen) break;
+          }
         } catch {}
       }
 

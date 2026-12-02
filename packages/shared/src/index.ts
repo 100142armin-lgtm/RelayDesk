@@ -78,6 +78,14 @@ export interface AccountRuleConfig {
   contextScanDays?: number;
   /** 单次扫描与记忆提取的最大历史对话条数（例如 30 / 50 / 80 / 150 条） */
   contextMaxMessages?: number;
+  /** 是否开启沉默客户超时换话术自动跟进（默认开启） */
+  followUpEnabled?: boolean;
+  /** 首次超时跟进等待时间（分钟，默认 15 分钟） */
+  followUpFirstMinutes?: number;
+  /** 后续再次跟进间隔时间（分钟，默认 120 分钟 = 2 小时） */
+  followUpNextMinutes?: number;
+  /** 同一轮沉默最多跟进次数（1~3 次，默认 2 次，最多 3 次防骚扰封号） */
+  followUpMaxCount?: number;
 }
 
 /** 标准化聊天消息 */

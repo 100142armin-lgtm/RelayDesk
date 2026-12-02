@@ -448,6 +448,166 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
             </div>
           </div>
 
+          {/* 5. 沉默客户超时换话术自动跟进（目标不变，不复读原话，支持自定义时间与次数） */}
+          <div className="bg-navy-950/70 border border-emerald-500/30 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-emerald-200">
+                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                  沉默客户超时换话术自动跟进（含已发群链接未确认进群）
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  我方回复后对方若长时间未回，AI 会保持同一目标换一种更自然的说法温和跟进（绝不复读原话；已拒绝/无流量停聊客户绝不打扰）
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    followUpEnabled: prev.followUpEnabled === false ? true : false,
+                  }))
+                }
+                className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  formData.followUpEnabled !== false
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                {formData.followUpEnabled !== false ? '✅ 已开启' : '⏸️ 已关闭'}
+              </button>
+            </div>
+
+            {formData.followUpEnabled !== false && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    第 1 次跟进等待 (分钟)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={
+                        formData.followUpFirstMinutes !== undefined
+                          ? formData.followUpFirstMinutes
+                          : 15
+                      }
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          followUpFirstMinutes: Math.max(
+                            1,
+                            Math.min(1440, Number(e.target.value) || 15)
+                          ),
+                        }))
+                      }
+                      className="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                  <div className="flex gap-1 mt-1.5">
+                    {[15, 30, 40, 60].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({ ...prev, followUpFirstMinutes: m }))
+                        }
+                        className={`px-2 py-0.5 rounded text-[11px] border transition ${
+                          (formData.followUpFirstMinutes ?? 15) === m
+                            ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/50'
+                            : 'bg-navy-900 text-slate-400 border-slate-700 hover:text-white'
+                        }`}
+                      >
+                        {m}分
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    后续再次跟进间隔 (分钟)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={2880}
+                    value={
+                      formData.followUpNextMinutes !== undefined
+                        ? formData.followUpNextMinutes
+                        : 120
+                    }
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        followUpNextMinutes: Math.max(
+                          5,
+                          Math.min(2880, Number(e.target.value) || 120)
+                        ),
+                      }))
+                    }
+                    className="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-emerald-400"
+                  />
+                  <div className="flex gap-1 mt-1.5">
+                    {[
+                      { m: 60, l: '1小时' },
+                      { m: 120, l: '2小时' },
+                      { m: 240, l: '4小时' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.m}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({ ...prev, followUpNextMinutes: opt.m }))
+                        }
+                        className={`px-2 py-0.5 rounded text-[11px] border transition ${
+                          (formData.followUpNextMinutes ?? 120) === opt.m
+                            ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/50'
+                            : 'bg-navy-900 text-slate-400 border-slate-700 hover:text-white'
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    单轮沉默最多跟进次数 (防封上限 3 次)
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[1, 2, 3].map((cnt) => {
+                      const cur = formData.followUpMaxCount ?? 2;
+                      const active = cur === cnt;
+                      return (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({ ...prev, followUpMaxCount: cnt }))
+                          }
+                          className={`py-1.5 rounded-lg text-xs font-medium border transition ${
+                            active
+                              ? 'bg-emerald-400 text-navy-950 border-emerald-400 font-bold'
+                              : 'bg-navy-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                          }`}
+                        >
+                          {cnt} 次{cnt === 2 ? ' (默认)' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    客户一回复，计数自动清零
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="pt-2 border-t border-slate-800">
             <div className="bg-navy-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">

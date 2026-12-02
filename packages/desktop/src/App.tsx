@@ -16,6 +16,10 @@ import {
   UpdateCheckResult,
 } from './components/SetupAndUpdateModal';
 import {
+  GoogleSheetsModal,
+  GoogleSheetsSyncState,
+} from './components/GoogleSheetsModal';
+import {
   Bot,
   Cpu,
   Settings,
@@ -34,6 +38,7 @@ import {
   Search,
   RefreshCw,
   FolderInput,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface ConnectionStats {
@@ -47,7 +52,7 @@ interface ConnectionStats {
   scanProgress?: ScanProgressState;
 }
 
-const BASE_DESIGN_WIDTH = 1380;
+const BASE_DESIGN_WIDTH = 1500;
 
 const DEFAULT_INITIAL_FOLDERS: CustomerFolder[] = [
   {
@@ -98,12 +103,30 @@ export const App: React.FC = () => {
   });
 
   const wsRef = useRef<WebSocket | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
 
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [editingRuleRouteKey, setEditingRuleRouteKey] = useState<string | null>(
     null
   );
   const [showModelHub, setShowModelHub] = useState<boolean>(false);
+  const [showGoogleSheetsModal, setShowGoogleSheetsModal] = useState<boolean>(false);
+  const [googleSheetsSync, setGoogleSheetsSync] = useState<GoogleSheetsSyncState>({
+    enabled: false,
+    spreadsheetUrl: '',
+    spreadsheetId: '',
+    goodSheetName: '优质与邀约成功客户',
+    badSheetName: '流失与暂不跟进客户',
+    hasCredentials: false,
+    clientIdPreview: '',
+    authorized: false,
+    authorizedEmail: '',
+    lastSyncAt: 0,
+    lastSyncError: '',
+    syncedCount: 0,
+    syncing: false,
+  });
   const [pluginBannerDismissed, setPluginBannerDismissed] =
     useState<boolean>(false);
   const [winWidth, setWinWidth] = useState<number>(() =>
@@ -215,6 +238,7 @@ export const App: React.FC = () => {
               }
               setThreads(p.threads || []);
               if (p.stats) setStats(p.stats);
+              if (p.googleSheetsSync) setGoogleSheetsSync(p.googleSheetsSync);
             } else if (msg.type === 'SERVER_TOAST' && msg.payload?.message) {
               showToast(String(msg.payload.message));
             }
@@ -281,6 +305,35 @@ export const App: React.FC = () => {
     const key = selectedThread?.routeKey || currentAccount?.routeKey;
     return key ? accountRules[key] : undefined;
   }, [accountRules, selectedThread, currentAccount]);
+
+  const lastMessageKey = useMemo(() => {
+    const msgs = selectedThread?.messages;
+    if (!msgs || msgs.length === 0) return '';
+    const last = msgs[msgs.length - 1];
+    return `${msgs.length}:${last?.id || ''}:${last?.translatedText || ''}`;
+  }, [selectedThread]);
+
+  // 切换客户时：立刻滚到最底部，确保直接看到最新一轮对话
+  useEffect(() => {
+    isNearBottomRef.current = true;
+    const raf = requestAnimationFrame(() => {
+      const el = chatScrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selectedThread?.conversationId]);
+
+  // 来新消息 / AI 回复 / 翻译更新时：若当前在底部附近，自动平滑滚到底部展示最新气泡
+  useEffect(() => {
+    if (!isNearBottomRef.current) return;
+    const raf = requestAnimationFrame(() => {
+      const el = chatScrollRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [lastMessageKey]);
 
   const handleToggleSystemRunning = () => {
     const nextState = !systemRunning;
@@ -374,7 +427,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.8.4'}
+                  v{envInfo?.appVersion || '0.8.5'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -400,27 +453,26 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* 中部状态胶囊（聚焦 WhatsApp） */}
-          <div className="flex items-center gap-2.5">
+          {/* 中部状态胶囊（紧凑排列，绝不挤压右侧按钮） */}
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setShowModelHub(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-navy-950 border border-slate-800 hover:border-mint-400/60 transition text-xs"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 hover:border-mint-400/60 transition text-xs max-w-[260px]"
               title="管理本地模型、检测软件更新或执行恢复初始设置"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <Cpu className="w-3.5 h-3.5 text-mint-400" />
-              <span className="text-slate-300">模型与设置：</span>
-              <strong className="text-white">{activeModel.name}</strong>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <Cpu className="w-3.5 h-3.5 text-mint-400 shrink-0" />
+              <strong className="text-white truncate">{activeModel.name}</strong>
               {(envInfo?.needsSetup ||
                 updateInfo?.app?.hasUpdate ||
                 updateInfo?.ollama?.hasUpdate) && (
-                <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 font-bold text-[10px] animate-pulse">
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
                   {envInfo?.needsSetup ? '需初始化' : '有新版'}
                 </span>
               )}
             </button>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
               <span
                 className={`w-2 h-2 rounded-full ${
                   stats.rawPluginSockets > 0
@@ -428,35 +480,55 @@ export const App: React.FC = () => {
                     : 'bg-slate-600'
                 }`}
               />
-              <span className="text-slate-300">已连浏览器：</span>
+              <span className="text-slate-300">浏览器</span>
               <strong
                 className={
                   stats.rawPluginSockets > 0 ? 'text-mint-400' : 'text-slate-400'
                 }
               >
-                {stats.rawPluginSockets} 个
+                {stats.rawPluginSockets}
               </strong>
             </div>
 
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
               <span
                 className={`w-2 h-2 rounded-full ${
                   stats.waCount > 0 ? 'bg-emerald-400' : 'bg-slate-600'
                 }`}
               />
-              <span className="text-slate-300">WhatsApp 在线：</span>
+              <span className="text-slate-300">WA在线</span>
               <strong
                 className={
                   stats.waCount > 0 ? 'text-emerald-300' : 'text-slate-500'
                 }
               >
-                {stats.waCount} 个
+                {stats.waCount}
               </strong>
             </div>
           </div>
 
-          {/* 右侧：启动 AI 接待 + 错峰扫描未回复客户 */}
+          {/* 右侧：Google 表格同步 + 启动 AI 接待 + 错峰扫描未回复客户 */}
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowGoogleSheetsModal(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                googleSheetsSync.enabled && googleSheetsSync.authorized
+                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-navy-950 border-slate-700 text-slate-300 hover:border-mint-400/50 hover:text-white'
+              }`}
+              title="配置 Google 表格实时进度同步（默认关闭，可按需导入授权文件启用）"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>表格同步</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  googleSheetsSync.enabled && googleSheetsSync.authorized
+                    ? 'bg-emerald-400 animate-pulse'
+                    : 'bg-slate-600'
+                }`}
+              />
+            </button>
+
             <button
               onClick={handleToggleSystemRunning}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition shadow-lg ${
@@ -735,8 +807,16 @@ export const App: React.FC = () => {
                     </div>
                   )}
 
-                {/* 对话气泡流 */}
-                <div className="flex-1 overflow-y-auto px-4 py-4 select-text">
+                {/* 对话气泡流（切换客户与来信自动平滑滚至最新消息） */}
+                <div
+                  ref={chatScrollRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    isNearBottomRef.current =
+                      el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+                  }}
+                  className="flex-1 overflow-y-auto px-4 py-4 pb-6 select-text"
+                >
                   <div className="max-w-2xl mx-auto w-full space-y-2">
                     {selectedThread.messages.map((msg) => {
                       const isCustomer = msg.sender === 'customer';
@@ -1078,6 +1158,15 @@ export const App: React.FC = () => {
               setSelectedThreadId('');
             }}
             onClose={() => setShowModelHub(false)}
+          />
+        )}
+
+        {/* 弹窗 3：Google 表格实时进度同步（导入授权文件 → 浏览器授权 → 双 Sheet 置顶写入） */}
+        {showGoogleSheetsModal && (
+          <GoogleSheetsModal
+            syncState={googleSheetsSync}
+            onClose={() => setShowGoogleSheetsModal(false)}
+            showToast={showToast}
           />
         )}
       </div>
