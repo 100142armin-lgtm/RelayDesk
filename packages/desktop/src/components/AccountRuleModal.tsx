@@ -14,6 +14,9 @@ import {
   Sparkles,
   Globe,
   Tag,
+  User,
+  ShieldAlert,
+  Target,
 } from 'lucide-react';
 
 interface AccountRuleModalProps {
@@ -84,7 +87,7 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="bg-navy-900 border border-slate-700/80 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-navy-900 border border-slate-700/80 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* 顶部独立账号物理隔离标识栏 */}
         <div className="bg-navy-800/90 border-b border-slate-700/70 px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -246,13 +249,13 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
             </div>
           </div>
 
-          {/* 2. 专属人设与核心业务规则 */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="space-y-3">
-              <div>
+          {/* 2. 专属人设自称 + 标准四栏规则架构（与 Google 文档四板块名称 100% 一致） */}
+          <div className="space-y-4">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 bg-navy-950/70 border border-slate-800 rounded-xl p-3.5">
+              <div className="flex-1">
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-mint-400" />
-                  AI 客服人设自称 (AI 回复客户时的身份)
+                  AI 客服人设自称（必须与下方【板块一：身份设定】里的名字一致，防止误喊成客户名字）
                 </label>
                 <input
                   type="text"
@@ -260,25 +263,151 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                   onChange={(e) =>
                     setFormData({ ...formData, personaName: e.target.value })
                   }
-                  placeholder="例如：Chloé / Emma / 专属顾问"
-                  className="w-full bg-navy-950 border border-slate-700/80 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-mint-400"
+                  placeholder="例如：Linda / Maria / Helena"
+                  className="w-full max-w-xs bg-navy-900 border border-slate-700/80 rounded-lg px-3.5 py-1.5 text-sm font-semibold text-white focus:outline-none focus:border-mint-400"
+                />
+              </div>
+              <div className="text-[11px] text-slate-400 leading-relaxed max-w-xl">
+                <span className="text-mint-300 font-semibold">⚡ 智能四栏加速架构：</span>
+                板块一、二自动进入前缀缓存提速（修改保存即刷新）；板块三按客户当前步骤精准投喂原文与纯净链接；板块四按需检索，存几万字也不卡死。
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 板块一：身份设定 */}
+              <div className="bg-navy-950/50 border border-emerald-500/25 rounded-xl p-3.5 flex flex-col">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5" />
+                    板块一：身份设定
+                    <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      ⚡ 常驻缓存
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {(formData.identityPrompt || '').length} 字
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, identityPrompt: '' }))
+                      }
+                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
+                    >
+                      清空
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const clip = await navigator.clipboard.readText();
+                          if (clip) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              identityPrompt: clip,
+                            }));
+                          }
+                        } catch {}
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-[11px] text-emerald-200 border border-emerald-500/30 transition"
+                    >
+                      📋 粘贴
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={6}
+                  data-ms-editor="false"
+                  spellCheck={false}
+                  value={formData.identityPrompt || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({ ...prev, identityPrompt: val }));
+                  }}
+                  placeholder="请粘贴 Google 文档【板块一：身份设定】的内容：AI 的名字、年龄、婚姻、出生地、现居地、职业、性格与信仰经历（固定不变，软件自动放进前缀缓存加速，修改保存后立即生效，建议 500～1,800 字）..."
+                  className="w-full flex-1 bg-navy-950 border border-slate-700/80 rounded-lg p-3 text-xs text-slate-100 focus:outline-none focus:border-emerald-400 leading-relaxed select-text"
                 />
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    聊天风格与核心业务指令 (System Prompt)
+              {/* 板块二：红线与对话规则 */}
+              <div className="bg-navy-950/50 border border-amber-500/25 rounded-xl p-3.5 flex flex-col">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    板块二：红线与对话规则
+                    <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      🛡️ 常驻缓存
+                    </span>
                   </label>
                   <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {(formData.redlinePrompt || '').length} 字
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, redlinePrompt: '' }))
+                      }
+                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
+                    >
+                      清空
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const clip = await navigator.clipboard.readText();
+                          if (clip) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              redlinePrompt: clip,
+                            }));
+                          }
+                        } catch {}
+                      }}
+                      className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-[11px] text-amber-200 border border-amber-500/30 transition"
+                    >
+                      📋 粘贴
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={6}
+                  data-ms-editor="false"
+                  spellCheck={false}
+                  value={formData.redlinePrompt || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({ ...prev, redlinePrompt: val }));
+                  }}
+                  placeholder="请粘贴 Google 文档【板块二：红线与对话规则】的内容：语言铁律（100% 葡语）、简短单问、严禁重复、禁止暴露 AI、终止聊天条件（15岁以下/暧昧/无流量/拒绝/攻击等），建议 1,200～2,500 字..."
+                  className="w-full flex-1 bg-navy-950 border border-slate-700/80 rounded-lg p-3 text-xs text-slate-100 focus:outline-none focus:border-amber-400 leading-relaxed select-text"
+                />
+              </div>
+
+              {/* 板块三：任务目标与邀约流程 */}
+              <div className="bg-navy-950/50 border border-cyan-500/25 rounded-xl p-3.5 flex flex-col">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5" />
+                    板块三：任务目标与邀约流程
+                    <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                      🎯 按阶段投喂
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {(formData.systemPrompt || '').length} 字
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
                         setFormData((prev) => ({ ...prev, systemPrompt: '' }))
                       }
-                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
+                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
                     >
-                      🗑️ 一键清空
+                      清空
                     </button>
                     <button
                       type="button"
@@ -293,14 +422,14 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                           }
                         } catch {}
                       }}
-                      className="px-2 py-0.5 rounded bg-mint-400/15 hover:bg-mint-400/25 text-[11px] text-mint-300 border border-mint-400/30 transition"
+                      className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-[11px] text-cyan-200 border border-cyan-500/30 transition"
                     >
-                      📋 一键粘贴规则
+                      📋 粘贴
                     </button>
                   </div>
                 </div>
                 <textarea
-                  rows={6}
+                  rows={8}
                   data-ms-editor="false"
                   spellCheck={false}
                   value={formData.systemPrompt || ''}
@@ -308,52 +437,69 @@ export const AccountRuleModal: React.FC<AccountRuleModalProps> = ({
                     const val = e.target.value;
                     setFormData((prev) => ({ ...prev, systemPrompt: val }));
                   }}
-                  placeholder="直接用中文写清楚该账号的身份、说话语气、推销目标和禁忌（可点击右上角【一键清空】或【一键粘贴规则】）..."
-                  className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed select-text"
+                  placeholder="请粘贴 Google 文档【板块三：任务目标与邀约流程】的内容：核心邀约顺序、时区规则、第 1～7 步话术（时间表、100MB 流量确认、A/B 小组纯链接、牧师/传教士卡片、原版自我介绍、8 天主题、探讨信仰经文）。发往 WhatsApp 前软件会自动清洗链接防打不开..."
+                  className="w-full flex-1 bg-navy-950 border border-slate-700/80 rounded-lg p-3 text-xs text-slate-100 focus:outline-none focus:border-cyan-400 leading-relaxed select-text"
                 />
               </div>
-            </div>
 
-            {/* 3. 该账号独立知识库 */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <BookOpen className="w-3.5 h-3.5 text-mint-400" />
-                  该账号专属产品知识库 / 报价单
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const clip = await navigator.clipboard.readText();
-                      if (clip) {
-                        setFormData((prev) => ({
-                          ...prev,
-                          knowledgeBaseText: clip,
-                        }));
+              {/* 板块四：专属知识库 */}
+              <div className="bg-navy-950/50 border border-violet-500/25 rounded-xl p-3.5 flex flex-col">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold text-violet-300 flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5" />
+                    板块四：专属知识库
+                    <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                      📚 按需检索
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {(formData.knowledgeBaseText || '').length} 字
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, knowledgeBaseText: '' }))
                       }
-                    } catch {}
+                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-[11px] text-slate-300 hover:text-rose-200 border border-slate-700 transition"
+                    >
+                      清空
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const clip = await navigator.clipboard.readText();
+                          if (clip) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              knowledgeBaseText: clip,
+                            }));
+                          }
+                        } catch {}
+                      }}
+                      className="px-2 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500/25 text-[11px] text-violet-200 border border-violet-500/30 transition"
+                    >
+                      📋 粘贴
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={8}
+                  data-ms-editor="false"
+                  spellCheck={false}
+                  value={formData.knowledgeBaseText || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({
+                      ...prev,
+                      knowledgeBaseText: val,
+                    }));
                   }}
-                  className="px-2 py-0.5 rounded bg-mint-400/15 hover:bg-mint-400/25 text-[11px] text-mint-300 border border-mint-400/30 transition font-normal"
-                >
-                  📋 一键粘贴知识库
-                </button>
-              </label>
-              <textarea
-                rows={8}
-                data-ms-editor="false"
-                spellCheck={false}
-                value={formData.knowledgeBaseText || ''}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setFormData((prev) => ({
-                    ...prev,
-                    knowledgeBaseText: val,
-                  }));
-                }}
-                placeholder="粘贴该账号对应的价格表、运费时效、折扣码、常见问答..."
-                className="w-full bg-navy-950 border border-slate-700/80 rounded-lg p-3.5 text-sm text-slate-100 focus:outline-none focus:border-mint-400 leading-relaxed font-mono select-text"
-              />
+                  placeholder="请粘贴 Google 文档【板块四：专属知识库】的内容：各国时间对照表、会议两阶段/掉线说明、A1～A5 生活难处安慰见证（生病/失业/家庭争吵/孩子生病等）、视频通话/暧昧/问 AI 等特殊场景话术。按 [标题] 分段、段间空一行，存几万字也不卡死..."
+                  className="w-full flex-1 bg-navy-950 border border-slate-700/80 rounded-lg p-3 text-xs text-slate-100 focus:outline-none focus:border-violet-400 leading-relaxed font-mono select-text"
+                />
+              </div>
             </div>
           </div>
 

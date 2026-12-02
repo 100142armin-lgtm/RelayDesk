@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   Save,
+  Copy,
 } from 'lucide-react';
 
 export interface GoogleSheetsSyncState {
@@ -55,6 +56,9 @@ export const GoogleSheetsModal: React.FC<Props> = ({
   const [testing, setTesting] = useState<boolean>(false);
   const [syncingAll, setSyncingAll] = useState<boolean>(false);
   const [localError, setLocalError] = useState<string>('');
+  const [step1Error, setStep1Error] = useState<string>('');
+  const [step2Notice, setStep2Notice] = useState<string>('');
+  const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
   const [testSuccessMsg, setTestSuccessMsg] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -66,33 +70,49 @@ export const GoogleSheetsModal: React.FC<Props> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const content = String(reader.result || '').trim();
       try {
         const parsed = JSON.parse(content);
         const block = parsed.installed || parsed.web || parsed;
         if (!block?.client_id || !block?.client_secret) {
-          setLocalError('文件缺少 client_id 或 client_secret，请导入正确的 Google OAuth credentials.json');
+          const msg =
+            parsed?.type === 'service_account'
+              ? '您导入的是「服务账号密钥 (service_account)」，请改为导入 Google Cloud 的「OAuth 桌面端客户端 credentials.json」（含 client_id 和 client_secret）'
+              : '文件缺少 client_id 或 client_secret，请导入正确的 Google OAuth credentials.json';
+          setStep1Error(msg);
+          setLocalError(msg);
           return;
         }
+        setStep1Error('');
+        setLocalError('');
         setPendingCredJson(content);
         setCredFileName(file.name);
-        setLocalError('');
-        showToast(`✅ 已读取授权文件 ${file.name}，请点击「保存配置」`);
+        // 选完授权文件自动立即保存，无需再手动往下滚点“保存配置”即可直接点亮第 2 步授权按钮
+        await handleSaveConfig(undefined, content);
       } catch {
-        setLocalError('所选文件不是有效的 JSON 格式，请选择 Google Cloud 下载的 credentials.json');
+        const msg = '所选文件不是有效的 JSON 格式，请选择 Google Cloud 下载的 credentials.json';
+        setStep1Error(msg);
+        setLocalError(msg);
       }
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  const handleSaveConfig = async (overrideEnabled?: boolean) => {
+  const handleSaveConfig = async (
+    overrideEnabled?: boolean,
+    overrideCredentialsJson?: string
+  ) => {
     setSaving(true);
     setLocalError('');
     setTestSuccessMsg('');
     try {
       const targetEnabled = overrideEnabled !== undefined ? overrideEnabled : enabled;
+      const credPayload =
+        overrideCredentialsJson !== undefined
+          ? overrideCredentialsJson
+          : pendingCredJson || undefined;
       const res = await fetch('/api/gsheets/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -101,7 +121,7 @@ export const GoogleSheetsModal: React.FC<Props> = ({
           spreadsheetUrl: spreadsheetUrl.trim(),
           goodSheetName: goodSheetName.trim() || '优质与邀约成功客户',
           badSheetName: badSheetName.trim() || '流失与暂不跟进客户',
-          credentialsJson: pendingCredJson || undefined,
+          credentialsJson: credPayload,
         }),
       });
       const data = await res.json();
@@ -110,6 +130,7 @@ export const GoogleSheetsModal: React.FC<Props> = ({
       }
       setPendingCredJson('');
       setCredFileName('');
+      setStep1Error('');
       showToast('✅ Google 表格同步配置已保存');
       return true;
     } catch (err: any) {
@@ -120,7 +141,7 @@ export const GoogleSheetsModal: React.FC<Props> = ({
     }
   };
 
-  const handleStartOAuth = async () => {
+  const handleStartOAuth = async (copyOnly = false) => {
     setLocalError('');
     if (pendingCredJson) {
       const ok = await handleSaveConfig();
@@ -130,8 +151,29 @@ export const GoogleSheetsModal: React.FC<Props> = ({
       setLocalError('请先导入 Google OAuth 授权文件 (credentials.json)');
       return;
     }
-    window.open('http://127.0.0.1:5178/api/gsheets/oauth/start', '_blank');
-    showToast('🌐 已打开浏览器 Google 授权页面，请选择有表格编辑权限的谷歌账号完成授权');
+    try {
+      const res = await fetch('/api/gsheets/oauth/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openBrowser: !copyOnly }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.authUrl) {
+        throw new Error(data.error || '生成授权链接失败');
+      }
+      if (copyOnly) {
+        await navigator.clipboard.writeText(data.authUrl);
+        setCopiedJustNow(true);
+        setStep2Notice('✅ 已成功复制授权链接！请切换到您已登录 Google 账号的浏览器，在地址栏粘贴回车即可选号授权。');
+        showToast('📋 已复制授权链接！请直接粘贴到您已登录谷歌账号的浏览器地址栏回车即可');
+        setTimeout(() => setCopiedJustNow(false), 3500);
+      } else {
+        setStep2Notice('🌐 已向 Windows 系统发送指令，正在您的默认浏览器中打开 Google 授权页（若未自动弹出，请点右侧「复制授权链接」手动贴到浏览器）。');
+        showToast('🌐 已在您的系统默认浏览器中打开 Google 授权页，直接选择已登录账号点击允许即可');
+      }
+    } catch (err: any) {
+      setLocalError(String(err?.message || err));
+    }
   };
 
   const handleDisconnect = async () => {
@@ -302,17 +344,23 @@ export const GoogleSheetsModal: React.FC<Props> = ({
               />
               {credFileName && (
                 <span className="text-xs text-amber-300">
-                  待保存：{credFileName}
+                  正在保存：{credFileName}
                 </span>
               )}
             </div>
+            {step1Error && (
+              <div className="rounded-lg bg-rose-500/15 border border-rose-500/40 px-3 py-2 text-xs text-rose-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{step1Error}</span>
+              </div>
+            )}
           </div>
 
-          {/* 步骤 2：跳转浏览器授权 Google 账号 */}
+          {/* 步骤 2：跳转系统常用浏览器授权 Google 账号 */}
           <div className="bg-navy-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="font-semibold text-slate-200 text-xs uppercase tracking-wider">
-                第 2 步：跳转到浏览器授权 Google 账号
+                第 2 步：在您已登录谷歌账号的浏览器中授权
               </div>
               {syncState.authorized ? (
                 <span className="text-xs text-emerald-300 font-semibold flex items-center gap-1.5">
@@ -327,12 +375,31 @@ export const GoogleSheetsModal: React.FC<Props> = ({
             <div className="flex items-center gap-2.5 flex-wrap">
               <button
                 type="button"
-                onClick={handleStartOAuth}
+                onClick={() => void handleStartOAuth(false)}
                 disabled={!syncState.hasCredentials && !pendingCredJson}
                 className="px-4 py-2 rounded-lg bg-gradient-to-r from-mint-400 to-emerald-400 text-navy-950 font-bold text-xs flex items-center gap-1.5 hover:opacity-95 disabled:opacity-45 transition"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                {syncState.authorized ? '重新切换/授权 Google 账号' : '🔐 打开浏览器授权 Google 账号'}
+                {syncState.authorized ? '重新切换/授权 Google 账号' : '🔐 在系统默认浏览器中授权'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleStartOAuth(true)}
+                disabled={!syncState.hasCredentials && !pendingCredJson}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 disabled:opacity-45 transition ${
+                  copiedJustNow
+                    ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-100'
+                }`}
+                title="如果您的谷歌账号登录在另一个指定/多开浏览器里，点此复制链接直接粘贴过去打开即可"
+              >
+                {copiedJustNow ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-mint-400" />
+                )}
+                {copiedJustNow ? '✅ 已复制授权链接！' : '复制授权链接（贴到指定浏览器）'}
               </button>
 
               {syncState.authorized && (
@@ -346,8 +413,13 @@ export const GoogleSheetsModal: React.FC<Props> = ({
                 </button>
               )}
             </div>
+            {step2Notice && (
+              <div className="rounded-lg bg-emerald-500/15 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200">
+                {step2Notice}
+              </div>
+            )}
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              💡 提示：请在浏览器中选择对目标表格有<strong>编辑权限</strong>的谷歌账号。若 Google Cloud 控制台 OAuth 同意屏幕处于「生产环境 (In Production)」，授权将长期有效不会 7 天过期。
+              💡 提示：主按钮会直接调起您的<strong>Windows 系统默认浏览器</strong>（保留您已登录的 Google 账号，点一下即可选号授权）；如果谷歌账号登录在另一个多开浏览器中，点右侧<strong>「复制授权链接」</strong>贴到那个浏览器打开即可。
             </p>
           </div>
 

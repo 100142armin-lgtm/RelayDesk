@@ -1,5 +1,5 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.8.5';
+const EXT_VERSION = '0.8.6';
 
 let browserId = '';
 let lastConnectedOk = false;
@@ -201,6 +201,140 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
       } catch {
         return '';
       }
+    }
+
+    function extractWaSelfPhone(storeRef) {
+      if (window.__RD_WA_SELF_PHONE__) {
+        return { phone: window.__RD_WA_SELF_PHONE__, source: window.__RD_WA_SELF_PHONE_SRC__ || 'cache' };
+      }
+      const lidFn =
+        storeRef?.LidUtils?.getPhoneNumber ||
+        storeRef?.LidUtils?.default?.getPhoneNumber ||
+        null;
+      const pickPhone = (raw, allowLidMap = true) => {
+        if (!raw) return '';
+        if (allowLidMap && typeof lidFn === 'function' && typeof raw === 'object') {
+          const ser = String(raw._serialized || raw.id?._serialized || '');
+          if (ser.endsWith('@lid')) {
+            try {
+              const mapped = lidFn(raw.id || raw);
+              const mp = pickPhone(mapped, false);
+              if (mp) return mp;
+            } catch {}
+          }
+        }
+        let s = '';
+        if (typeof raw === 'object') {
+          s = String(
+            raw.user ||
+              raw._serialized ||
+              raw.phoneNumber?.user ||
+              raw.phoneNumber?._serialized ||
+              raw.id?.user ||
+              raw.id?._serialized ||
+              ''
+          );
+        } else {
+          s = String(raw);
+        }
+        s = s.replace(/^["'\s]+|["'\s]+$/g, '');
+        if (!s || s.includes('@lid') || s.includes('@g.us')) return '';
+        const head = s.split('@')[0].split(':')[0];
+        const digits = head.replace(/\D/g, '');
+        if (digits.length >= 7 && digits.length <= 16) return `+${digits}`;
+        return '';
+      };
+
+      const saveHit = (phone, source) => {
+        window.__RD_WA_SELF_PHONE__ = phone;
+        window.__RD_WA_SELF_PHONE_SRC__ = source;
+        return { phone, source };
+      };
+
+      try {
+        // 1. localStorage 中的 last-wid-md / last-wid / 含 @c.us 的本机 wid
+        for (const k of ['last-wid-md', 'last-wid']) {
+          const val = window.localStorage?.getItem(k);
+          const p = pickPhone(val, false);
+          if (p) return saveHit(p, `ls:${k}`);
+        }
+        if (window.localStorage) {
+          for (let i = 0; i < window.localStorage.length; i++) {
+            const k = window.localStorage.key(i);
+            if (!k || !/(wid|me|phone|user)/i.test(k)) continue;
+            const val = window.localStorage.getItem(k);
+            if (val && /@(c\.us|s\.whatsapp\.net)/i.test(val)) {
+              const p = pickPhone(val, false);
+              if (p) return saveHit(p, `ls:${k}`);
+            }
+          }
+        }
+      } catch {}
+
+      try {
+        // 2. 新版 WhatsApp Meta module loader (window.require)
+        if (typeof window.require === 'function') {
+          const tryReq = (name) => {
+            try { return window.require(name); } catch { return null; }
+          };
+          const meMod = tryReq('WAWebUserPrefsMeUser');
+          const connMod = tryReq('WAWebConnModel');
+          const contactMod = tryReq('WAWebContactCollection');
+          const meContact =
+            contactMod?.ContactCollection?.getMeContact?.() ||
+            contactMod?.default?.getMeContact?.() ||
+            null;
+          const meCand = [
+            ['mePnUser', meMod?.getMaybeMePnUser?.()],
+            ['mePNandLID', meMod?.getMePNandLIDWids?.()?.phoneNumber],
+            ['meUser', meMod?.getMeUser?.()],
+            ['meMaybeUser', meMod?.getMaybeMeUser?.()],
+            ['meLidUser', meMod?.getMaybeMeLidUser?.()],
+            ['connWid', connMod?.Conn?.wid],
+            ['connMe', connMod?.Conn?.me],
+            ['meContactPn', meContact?.phoneNumber],
+            ['meContactId', meContact?.id],
+          ];
+          for (const [label, c] of meCand) {
+            const p = pickPhone(c, true);
+            if (p) return saveHit(p, `req:${label}`);
+          }
+        }
+      } catch {}
+
+      try {
+        // 3. 全局 Store / ChatCollection（含本人会话 + 本人发出的消息 + LID 反查）
+        const storeCand = [
+          ['storeMePn', window.Store?.User?.getMaybeMePnUser?.()],
+          ['storeConnWid', window.Store?.Conn?.wid],
+        ];
+        for (const [label, c] of storeCand) {
+          const p = pickPhone(c, true);
+          if (p) return saveHit(p, label);
+        }
+        const chats = storeRef?.ChatCollection?.getModelsArray?.() || [];
+        for (const chat of chats) {
+          if (chat?.contact?.isMe) {
+            const p =
+              pickPhone(chat.contact.phoneNumber, true) ||
+              pickPhone(chat.id, true) ||
+              pickPhone(chat.contact.id, true);
+            if (p) return saveHit(p, 'chat:isMe');
+          }
+        }
+        for (const chat of chats.slice(0, 40)) {
+          const msgs = chat?.msgs?.getModelsArray?.() || [];
+          for (let i = msgs.length - 1; i >= Math.max(0, msgs.length - 12); i--) {
+            const m = msgs[i];
+            if (m?.id?.fromMe || m?.fromMe) {
+              const p = pickPhone(m.from, true) || pickPhone(m.author, true);
+              if (p) return saveHit(p, 'msg:fromMe');
+            }
+          }
+        }
+      } catch {}
+
+      return { phone: '', source: 'none' };
     }
 
     function findPaneRows(paneSide) {
@@ -907,15 +1041,19 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
       );
 
       const selfAvatarUrl = extractWaSelfAvatar();
+      const selfPhoneInfo = extractWaSelfPhone(store);
 
       return {
         platform: 'whatsapp',
         avatarUrl: selfAvatarUrl || undefined,
+        accountPhone: selfPhoneInfo?.phone || undefined,
         openChat: parsedMain.openChat || null,
         memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.8.5',
+          extVersion: '0.8.6',
+          selfPhone: selfPhoneInfo?.phone || '',
+          selfPhoneSource: selfPhoneInfo?.source || 'none',
           memoryStoreOk: Boolean(store?.ChatCollection),
           storeSource: store?.source || 'none',
           totalChatsInMemory,
@@ -1632,6 +1770,7 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
         platform: info.platform,
         accountId: info.accountId,
         displayName: finalDisplayName,
+        accountPhone: extracted?.accountPhone || undefined,
         avatarUrl: extracted?.avatarUrl || undefined,
       },
     });

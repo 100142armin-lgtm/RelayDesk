@@ -56,12 +56,18 @@ export interface ConnectedAccount {
   lastHeartbeat: number;
 }
 
-/** 单账号独立聊天规则配置 */
+/** 单账号独立聊天规则配置（v0.8.6 标准四栏架构：身份设定 + 红线规则常驻缓存，任务流程按阶段投喂，知识库按需检索） */
 export interface AccountRuleConfig {
   routeKey: AccountRouteKey;
   mode: AutomationMode;
   personaName: string;
+  /** 板块一：身份设定（固定常驻 Ollama 前缀缓存，修改保存后自动刷新缓存） */
+  identityPrompt?: string;
+  /** 板块二：红线与对话规则（固定常驻 Ollama 前缀缓存，修改保存后自动刷新缓存） */
+  redlinePrompt?: string;
+  /** 板块三：任务目标与邀约流程（主线常驻 + 各步骤模板按阶段精准投喂；兼容旧版核心规则） */
   systemPrompt: string;
+  /** 板块四：专属知识库（按需检索 RAG，支持海量话术与见证素材） */
   knowledgeBaseText: string;
   /** 拟人化随机回复延迟区间（秒） */
   replyDelayMinSec: number;

@@ -4,6 +4,7 @@ dist-electron/
 *.log
 relaydesk-state.json
 *state*.json
+avatars/
 runtime/
 *.exe
 *.7z

@@ -427,7 +427,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.8.5'}
+                  v{envInfo?.appVersion || '0.8.6'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -609,7 +609,7 @@ export const App: React.FC = () => {
 
         {/* 顶部轻提示 Toast */}
         {toastMsg && (
-          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-emerald-500 text-navy-950 font-semibold text-xs shadow-xl flex items-center gap-2 max-w-2xl">
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[9999] px-4 py-2.5 rounded-xl bg-emerald-500 text-navy-950 font-bold text-xs shadow-2xl border border-emerald-300 flex items-center gap-2 max-w-2xl">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{toastMsg}</span>
           </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ConnectedAccount,
@@ -114,7 +114,117 @@ export const FolderSidebar: React.FC<Props> = ({
   const [checkedConvIds, setCheckedConvIds] = useState<Set<string>>(new Set());
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
   const [draggedFolderId, setDraggedFolderId] = useState<string | null>(null);
-  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [optimisticFolderIds, setOptimisticFolderIds] = useState<string[] | null>(null);
+  const folderCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const didDragFolderRef = useRef<boolean>(false);
+
+  // 后端广播新顺序后清除本地乐观排序，保持与服务端一致
+  useEffect(() => {
+    setOptimisticFolderIds(null);
+  }, [folders]);
+
+  const renderedFolders = useMemo(() => {
+    if (!optimisticFolderIds || optimisticFolderIds.length === 0) return folders;
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const out: CustomerFolder[] = [];
+    for (const id of optimisticFolderIds) {
+      const f = byId.get(id);
+      if (f) {
+        out.push(f);
+        byId.delete(id);
+      }
+    }
+    for (const rest of byId.values()) out.push(rest);
+    return out;
+  }, [folders, optimisticFolderIds]);
+
+  const handleFolderMouseDown = (
+    e: React.MouseEvent<HTMLDivElement>,
+    folderId: string
+  ) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement)?.closest('button')) return;
+
+    const startY = e.clientY;
+    const snapshotIds = renderedFolders.map((f) => f.id);
+    let dragging = false;
+    let latestTarget: { id: string; position: 'before' | 'after' } | null = null;
+    didDragFolderRef.current = false;
+
+    const computeTarget = (clientY: number) => {
+      const rects: { id: string; top: number; bottom: number; midY: number }[] = [];
+      for (const id of snapshotIds) {
+        const el = folderCardRefs.current[id];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        rects.push({ id, top: r.top, bottom: r.bottom, midY: r.top + r.height / 2 });
+      }
+      if (rects.length === 0) return null;
+      if (clientY <= rects[0].midY) {
+        return { id: rects[0].id, position: 'before' as const };
+      }
+      for (const item of rects) {
+        if (clientY <= item.bottom) {
+          return {
+            id: item.id,
+            position: clientY < item.midY ? ('before' as const) : ('after' as const),
+          };
+        }
+      }
+      return { id: rects[rects.length - 1].id, position: 'after' as const };
+    };
+
+    const onMouseMove = (ev: MouseEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientY - startY) < 6) return;
+        dragging = true;
+        didDragFolderRef.current = true;
+        setDraggedFolderId(folderId);
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+      }
+      const hit = computeTarget(ev.clientY);
+      latestTarget = hit;
+      setDropTarget(hit);
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+
+      if (dragging && latestTarget && latestTarget.id !== folderId) {
+        const nextIds = snapshotIds.filter((id) => id !== folderId);
+        const targetIdx = nextIds.indexOf(latestTarget.id);
+        if (targetIdx >= 0) {
+          const insertIdx =
+            latestTarget.position === 'after' ? targetIdx + 1 : targetIdx;
+          nextIds.splice(insertIdx, 0, folderId);
+          const changed = nextIds.some((id, idx) => id !== snapshotIds[idx]);
+          if (changed) {
+            setOptimisticFolderIds(nextIds);
+            sendAction('REORDER_FOLDERS', { orderedIds: nextIds });
+          }
+        }
+      }
+
+      setDraggedFolderId(null);
+      setDropTarget(null);
+      if (dragging) {
+        setTimeout(() => {
+          didDragFolderRef.current = false;
+        }, 50);
+      }
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
 
   // 顶层 Portal 悬浮菜单锚点状态（彻底脱离卡片 overflow 裁切与层级遮挡）
   const [folderMenuState, setFolderMenuState] = useState<{
@@ -572,7 +682,7 @@ export const FolderSidebar: React.FC<Props> = ({
 
       {/* 4. 文件夹列表（折叠态与展开态） */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-        {folders.map((folder) => {
+        {renderedFolders.map((folder) => {
           const list = threadsByFolder[folder.id] || [];
           const isExpanded = Boolean(expandedFolders[folder.id]);
           const unreadMembers = list.filter((t) => (t.unreadCount || 0) > 0);
@@ -583,70 +693,47 @@ export const FolderSidebar: React.FC<Props> = ({
           const latestMsg = latestThread?.messages[latestThread.messages.length - 1];
 
           const isDraggingThis = draggedFolderId === folder.id;
-          const isDropTarget =
-            dragOverFolderId === folder.id &&
+          const isDropBefore =
             draggedFolderId !== null &&
-            draggedFolderId !== folder.id;
+            draggedFolderId !== folder.id &&
+            dropTarget?.id === folder.id &&
+            dropTarget.position === 'before';
+          const isDropAfter =
+            draggedFolderId !== null &&
+            draggedFolderId !== folder.id &&
+            dropTarget?.id === folder.id &&
+            dropTarget.position === 'after';
 
           return (
             <div
               key={folder.id}
-              onDragOver={(e) => {
-                if (!draggedFolderId || draggedFolderId === folder.id) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dragOverFolderId !== folder.id) {
-                  setDragOverFolderId(folder.id);
-                }
+              ref={(el) => {
+                folderCardRefs.current[folder.id] = el;
               }}
-              onDragLeave={() => {
-                if (dragOverFolderId === folder.id) setDragOverFolderId(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                const srcId = draggedFolderId || e.dataTransfer.getData('text/plain');
-                setDraggedFolderId(null);
-                setDragOverFolderId(null);
-                if (!srcId || srcId === folder.id) return;
-                const currentIds = folders.map((f) => f.id);
-                const fromIdx = currentIds.indexOf(srcId);
-                const toIdx = currentIds.indexOf(folder.id);
-                if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
-                const nextIds = [...currentIds];
-                const [moved] = nextIds.splice(fromIdx, 1);
-                nextIds.splice(toIdx, 0, moved);
-                sendAction('REORDER_FOLDERS', { orderedIds: nextIds });
-              }}
-              className={`rounded-xl overflow-hidden border bg-navy-950/70 shadow-sm transition ${
-                isDropTarget
-                  ? 'border-mint-400 ring-2 ring-mint-400/50'
+              className={`relative rounded-xl overflow-hidden border bg-navy-950/70 shadow-sm transition ${
+                isDropBefore
+                  ? 'border-slate-800/90 border-t-2 border-t-mint-400 shadow-[0_-3px_12px_rgba(45,212,191,0.45)]'
+                  : isDropAfter
+                  ? 'border-slate-800/90 border-b-2 border-b-mint-400 shadow-[0_3px_12px_rgba(45,212,191,0.45)]'
                   : 'border-slate-800/90'
-              } ${isDraggingThis ? 'opacity-50' : ''}`}
+              } ${isDraggingThis ? 'opacity-55 scale-[0.99] ring-1 ring-mint-400/70' : ''}`}
             >
-              {/* 文件夹头部条（支持拖拽自由排序；菜单通过 Portal 挂载到顶层 body） */}
+              {/* 文件夹头部条（鼠标按住直接上下拖动排序，绝不依赖原生 HTML5 拖拽防回弹；菜单通过 Portal 挂载到顶层 body） */}
               <div
-                draggable
-                onDragStart={(e) => {
-                  setDraggedFolderId(folder.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', folder.id);
-                }}
-                onDragEnd={() => {
-                  setDraggedFolderId(null);
-                  setDragOverFolderId(null);
-                }}
-                onClick={() =>
+                onMouseDown={(e) => handleFolderMouseDown(e, folder.id)}
+                onClick={() => {
+                  if (didDragFolderRef.current) return;
                   setExpandedFolders((prev) => ({
                     ...prev,
                     [folder.id]: !prev[folder.id],
-                  }))
-                }
+                  }));
+                }}
                 style={{
                   backgroundColor: `${folder.color}22`,
                   borderLeft: `4px solid ${folder.color}`,
                 }}
-                title="点击展开/收起；按住可上下自由拖动调整分类夹顺序"
-                className="px-2.5 py-2.5 cursor-grab active:cursor-grabbing hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
+                title="点击展开/收起；按住鼠标左键上下拖动即可自由调整分类夹顺序"
+                className="px-2.5 py-2.5 select-none cursor-grab active:cursor-grabbing hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <GripVertical className="w-3.5 h-3.5 text-slate-500/80 shrink-0" />
