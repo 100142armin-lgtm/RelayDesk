@@ -1,12 +1,12 @@
 {
   "name": "@relaydesk/extension",
-  "version": "0.8.5",
+  "version": "0.8.7",
   "private": true,
   "scripts": {
     "build": "tsc"
   },
   "dependencies": {
-    "@relaydesk/shared": "0.1.0"
+    "@relaydesk/shared": "0.8.7"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.278",

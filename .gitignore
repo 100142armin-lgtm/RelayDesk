@@ -4,6 +4,16 @@ dist-electron/
 *.log
 relaydesk-state.json
 *state*.json
+gsheets-auth*.json
+*credentials*.json
+*client_secret*.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 avatars/
 runtime/
 *.exe

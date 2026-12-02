@@ -1,5 +1,5 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.8.6';
+const EXT_VERSION = '0.8.7';
 
 let browserId = '';
 let lastConnectedOk = false;
@@ -65,28 +65,36 @@ function detectPlatformFromTab(tab) {
   const url = tab?.url || '';
   const title = tab?.title || '';
   if (!url) return null;
-  if (url.includes('web.whatsapp.com')) {
+  let host = '';
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    host = parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host === 'web.whatsapp.com') {
     return {
       platform: 'whatsapp',
       accountId: 'WhatsApp_Web',
       displayName: cleanPageTitleName(title, 'WhatsApp 网页端账号'),
     };
   }
-  if (url.includes('business.facebook.com')) {
+  if (host === 'business.facebook.com') {
     return {
       platform: 'fb_page',
       accountId: 'FB_Business_Page',
       displayName: cleanPageTitleName(title, 'FB 公共主页 (Business Suite)'),
     };
   }
-  if (url.includes('messenger.com')) {
+  if (host === 'messenger.com' || host === 'www.messenger.com') {
     return {
       platform: 'fb_personal',
       accountId: 'FB_Messenger',
       displayName: cleanPageTitleName(title, 'FB Messenger 账号'),
     };
   }
-  if (url.includes('facebook.com')) {
+  if (host === 'facebook.com' || host === 'www.facebook.com') {
     return {
       platform: 'fb_page',
       accountId: 'Facebook_Web',
@@ -1051,7 +1059,7 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.8.6',
+          extVersion: '0.8.7',
           selfPhone: selfPhoneInfo?.phone || '',
           selfPhoneSource: selfPhoneInfo?.source || 'none',
           memoryStoreOk: Boolean(store?.ChatCollection),
@@ -1624,7 +1632,10 @@ function executeCommandOnTab(cmd) {
         try {
           await fetch(HTTP_SYNC_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-RelayDesk-Ext-Id': chrome.runtime?.id || '',
+            },
             body: JSON.stringify({
               browserId: bId,
               extVersion: EXT_VERSION,
@@ -1889,7 +1900,10 @@ async function pollAllBackgroundChatTabs(isManualForceScan = false) {
   try {
     const res = await fetch(HTTP_SYNC_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-RelayDesk-Ext-Id': chrome.runtime?.id || '',
+      },
       body: JSON.stringify({
         browserId: bId,
         extVersion: EXT_VERSION,
@@ -1958,7 +1972,10 @@ try {
   });
 } catch {}
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!sender || sender.id !== chrome.runtime.id) {
+    return false;
+  }
   void (async () => {
     const bId = await getOrCreateBrowserId();
 
