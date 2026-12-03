@@ -1,5 +1,5 @@
 const HTTP_SYNC_URL = 'http://127.0.0.1:23333/api/ext-sync';
-const EXT_VERSION = '0.8.7';
+const EXT_VERSION = '0.8.8';
 
 let browserId = '';
 let lastConnectedOk = false;
@@ -1059,7 +1059,7 @@ async function inPageDomExtractor(forceOpenUnread, scanMaxDays = 3, scanMaxMessa
         memoryUnreadChats: memoryUnreadChats.slice(0, 100),
         sidebarUnreplied: [],
         debug: {
-          extVersion: '0.8.7',
+          extVersion: '0.8.8',
           selfPhone: selfPhoneInfo?.phone || '',
           selfPhoneSource: selfPhoneInfo?.source || 'none',
           memoryStoreOk: Boolean(store?.ChatCollection),
