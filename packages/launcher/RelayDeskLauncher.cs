@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -94,8 +96,69 @@ namespace RelayDeskLauncher {
     static readonly object logLock = new object();
     static long logApproxBytes = 0;
 
+    // ==================== 零黑框原生助手模式（供 server.js 调用，替代 powershell / cmd） ====================
+    // RelayDesk.exe 是纯 Windows 图形子系统程序，不会创建任何控制台窗口
+    static int RunHelperMode(string mode) {
+      try {
+        string output = "";
+        if (mode == "--gpu-info") {
+          output = QueryGpuInfoJson();
+        } else {
+          string input;
+          using (Stream stdin = Console.OpenStandardInput())
+          using (MemoryStream ms = new MemoryStream()) {
+            stdin.CopyTo(ms);
+            input = Encoding.UTF8.GetString(ms.ToArray());
+          }
+          if (mode == "--dpapi-protect") {
+            byte[] enc = ProtectedData.Protect(Encoding.UTF8.GetBytes(input), null, DataProtectionScope.CurrentUser);
+            output = Convert.ToBase64String(enc);
+          } else if (mode == "--dpapi-unprotect") {
+            byte[] dec = ProtectedData.Unprotect(Convert.FromBase64String(input.Trim()), null, DataProtectionScope.CurrentUser);
+            output = Encoding.UTF8.GetString(dec);
+          } else {
+            return 2;
+          }
+        }
+        byte[] outBytes = new UTF8Encoding(false).GetBytes(output);
+        using (Stream stdout = Console.OpenStandardOutput()) {
+          stdout.Write(outBytes, 0, outBytes.Length);
+          stdout.Flush();
+        }
+        return 0;
+      } catch {
+        return 1;
+      }
+    }
+
+    static string QueryGpuInfoJson() {
+      StringBuilder sb = new StringBuilder("[");
+      bool first = true;
+      using (System.Management.ManagementObjectSearcher searcher =
+        new System.Management.ManagementObjectSearcher("SELECT Name, AdapterRAM FROM Win32_VideoController")) {
+        foreach (System.Management.ManagementBaseObject obj in searcher.Get()) {
+          string name = Convert.ToString(obj["Name"]) ?? "";
+          string ram = obj["AdapterRAM"] != null ? Convert.ToString(obj["AdapterRAM"]) : "0";
+          if (!first) sb.Append(",");
+          first = false;
+          sb.Append("{\"Name\":\"").Append(name.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\",\"AdapterRAM\":").Append(ram).Append("}");
+        }
+      }
+      sb.Append("]");
+      return sb.ToString();
+    }
+
     [STAThread]
-    static void Main() {
+    static int Main(string[] cliArgs) {
+      if (cliArgs != null && cliArgs.Length >= 1 &&
+          (cliArgs[0] == "--dpapi-protect" || cliArgs[0] == "--dpapi-unprotect" || cliArgs[0] == "--gpu-info")) {
+        return RunHelperMode(cliArgs[0]);
+      }
+      RunMain();
+      return 0;
+    }
+
+    static void RunMain() {
       bool createdNew = false;
       singleInstanceMutex = new Mutex(true, MUTEX_NAME, out createdNew);
 
@@ -135,79 +198,29 @@ namespace RelayDeskLauncher {
 
       appVersionDisplay = ReadVersionFromServerJs(serverJs) ?? APP_VERSION;
 
-      if (IsPortOpen("127.0.0.1", 5178)) {
+      if (IsPortOpen("127.0.0.1", 5178, 60)) {
         KillPortProcess(5178);
         KillPortProcess(23333);
-        Thread.Sleep(600);
+        Thread.Sleep(250);
       }
 
-      if (!IsPortOpen("127.0.0.1", 5178)) {
-        try {
-          try {
-            File.WriteAllText(logPath, "", Encoding.UTF8);
-            logApproxBytes = 0;
-          } catch {}
-          ProcessStartInfo psi = new ProcessStartInfo {
-            FileName = nodeExe,
-            Arguments = "\"" + serverJs + "\"",
-            WorkingDirectory = baseDir,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            WindowStyle = ProcessWindowStyle.Hidden
-          };
-          nodeProc = new Process { StartInfo = psi };
-          nodeProc.OutputDataReceived += (s, e) => AppendLog(e.Data);
-          nodeProc.ErrorDataReceived += (s, e) => AppendLog("[ERR] " + e.Data);
-          nodeProc.Start();
-          nodeProc.BeginOutputReadLine();
-          nodeProc.BeginErrorReadLine();
-        } catch (Exception ex) {
-          MessageBox.Show(
-            "启动 RelayDesk 后台引擎失败: " + ex.Message,
-            "RelayDesk",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Error
-          );
+      if (!IsPortOpen("127.0.0.1", 5178, 60)) {
+        if (!StartBackendProcess(nodeExe, serverJs)) {
           ReleaseSingleInstance();
-          return;
-        }
-
-        bool ready = false;
-        for (int i = 0; i < 100; i++) {
-          if (IsPortOpen("127.0.0.1", 5178)) {
-            ready = true;
-            break;
-          }
-          if (nodeProc != null && nodeProc.HasExited) {
-            break;
-          }
-          Thread.Sleep(250);
-        }
-
-        if (!ready) {
-          string errDetail = "";
-          try {
-            if (File.Exists(logPath)) errDetail = File.ReadAllText(logPath, Encoding.UTF8);
-          } catch {}
-          if (errDetail.Length > 600) errDetail = errDetail.Substring(errDetail.Length - 600);
-          MessageBox.Show(
-            "RelayDesk 后台服务未能启动成功（5178 端口未就绪）。\n\n诊断信息：\n" +
-            (string.IsNullOrWhiteSpace(errDetail) ? "可能是端口被占用或被安全软件拦截，请尝试放行后重试。" : errDetail),
-            "RelayDesk 启动异常",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Warning
-          );
-          ExitApp();
           return;
         }
       }
 
       // 探测或引导安装微软官方 WebView2 运行时（缺组件时绝不阻断工作，可一键装或临时回退）
       useNativeWebView = EnsureWebView2OrFallback();
+
+      // 无原生 WebView2 时需走外部浏览器回退，先等待后台端口就绪以免出现短暂连接拒绝页
+      if (!useNativeWebView) {
+        if (!WaitForBackendReadySync(25000)) {
+          ShowBackendStartupFailureAndExit();
+          return;
+        }
+      }
 
       uiMarshaler = new Control();
       IntPtr marshalHandle = uiMarshaler.Handle;
@@ -238,7 +251,7 @@ namespace RelayDeskLauncher {
       trayIcon.DoubleClick += (s, e) => FocusOrOpenClientWindow();
 
       if (useNativeWebView) {
-        mainForm = new MainDeskForm(APP_URL, icoPath, WINDOW_TITLE);
+        mainForm = new MainDeskForm(APP_URL, baseDir, icoPath, WINDOW_TITLE, appVersionDisplay);
       }
 
       Thread wakeThread = new Thread(() => {
@@ -276,6 +289,80 @@ namespace RelayDeskLauncher {
       FocusOrOpenClientWindow();
       Application.Run();
       GC.KeepAlive(singleInstanceMutex);
+    }
+
+    static bool StartBackendProcess(string nodeExe, string serverJs) {
+      try {
+        try {
+          File.WriteAllText(logPath, "", Encoding.UTF8);
+          logApproxBytes = 0;
+        } catch {}
+        ProcessStartInfo psi = new ProcessStartInfo {
+          FileName = nodeExe,
+          Arguments = "\"" + serverJs + "\"",
+          WorkingDirectory = baseDir,
+          UseShellExecute = false,
+          CreateNoWindow = true,
+          RedirectStandardOutput = true,
+          RedirectStandardError = true,
+          StandardOutputEncoding = Encoding.UTF8,
+          StandardErrorEncoding = Encoding.UTF8,
+          WindowStyle = ProcessWindowStyle.Hidden
+        };
+        // 告知 server.js：本进程为 RelayDesk.exe 启动，可调用其零黑框原生助手模式
+        psi.EnvironmentVariables["RELAYDESK_LAUNCHER_HELPER"] = "1";
+        nodeProc = new Process { StartInfo = psi };
+        nodeProc.OutputDataReceived += (s, e) => AppendLog(e.Data);
+        nodeProc.ErrorDataReceived += (s, e) => AppendLog("[ERR] " + e.Data);
+        nodeProc.Start();
+        nodeProc.BeginOutputReadLine();
+        nodeProc.BeginErrorReadLine();
+        return true;
+      } catch (Exception ex) {
+        MessageBox.Show(
+          "启动 RelayDesk 后台引擎失败: " + ex.Message,
+          "RelayDesk",
+          MessageBoxButtons.OK,
+          MessageBoxIcon.Error
+        );
+        return false;
+      }
+    }
+
+    public static bool WaitForBackendReadySync(int maxWaitMs) {
+      Stopwatch sw = Stopwatch.StartNew();
+      while (!isExiting && sw.ElapsedMilliseconds < maxWaitMs) {
+        if (IsPortOpen("127.0.0.1", 5178, 60)) {
+          return true;
+        }
+        try {
+          if (nodeProc != null && nodeProc.HasExited && !IsPortOpen("127.0.0.1", 5178, 60)) {
+            return false;
+          }
+        } catch {}
+        Thread.Sleep(50);
+      }
+      return IsPortOpen("127.0.0.1", 5178, 60);
+    }
+
+    public static Task<bool> WaitForBackendReadyAsync(int maxWaitMs) {
+      return Task.Run(() => WaitForBackendReadySync(maxWaitMs));
+    }
+
+    public static void ShowBackendStartupFailureAndExit() {
+      string errDetail = "";
+      try {
+        if (File.Exists(logPath)) errDetail = File.ReadAllText(logPath, Encoding.UTF8);
+      } catch {}
+      if (errDetail.Length > 600) errDetail = errDetail.Substring(errDetail.Length - 600);
+      MessageBox.Show(
+        "RelayDesk 后台服务未能启动成功（5178 端口未就绪）。\n\n诊断信息：\n" +
+        (string.IsNullOrWhiteSpace(errDetail) ? "可能是端口被占用或被安全软件拦截，请尝试放行后重试。" : errDetail),
+        "RelayDesk 启动异常",
+        MessageBoxButtons.OK,
+        MessageBoxIcon.Warning
+      );
+      ExitApp();
     }
 
     static string ReadVersionFromServerJs(string serverJsPath) {
@@ -693,11 +780,15 @@ namespace RelayDeskLauncher {
       } catch {}
     }
 
-    static bool IsPortOpen(string host, int port) {
+    public static bool IsPortOpen(string host, int port) {
+      return IsPortOpen(host, port, 60);
+    }
+
+    public static bool IsPortOpen(string host, int port, int timeoutMs) {
       try {
         using (TcpClient c = new TcpClient()) {
           IAsyncResult ar = c.BeginConnect(host, port, null, null);
-          bool ok = ar.AsyncWaitHandle.WaitOne(200);
+          bool ok = ar.AsyncWaitHandle.WaitOne(timeoutMs);
           if (!ok) return false;
           c.EndConnect(ar);
           return true;
@@ -740,16 +831,76 @@ namespace RelayDeskLauncher {
     }
   }
 
+  // ==================== 品牌加载条（双缓冲无闪烁，#2DD4BF mint-400） ====================
+  sealed class SmoothLoadingBar : Control {
+    private readonly System.Windows.Forms.Timer animTimer;
+    private int pos = -80;
+
+    public SmoothLoadingBar() {
+      SetStyle(
+        ControlStyles.AllPaintingInWmPaint |
+        ControlStyles.UserPaint |
+        ControlStyles.OptimizedDoubleBuffer,
+        true
+      );
+      BackColor = Color.FromArgb(30, 41, 59);
+      animTimer = new System.Windows.Forms.Timer { Interval = 24 };
+      animTimer.Tick += (s, e) => {
+        int barW = Math.Max(60, Width / 3);
+        pos += 8;
+        if (pos > Width + 12) {
+          pos = -barW;
+        }
+        Invalidate();
+      };
+      animTimer.Start();
+    }
+
+    public void StopAnimation() {
+      try {
+        if (animTimer != null) {
+          animTimer.Stop();
+          animTimer.Dispose();
+        }
+      } catch {}
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+      using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(30, 41, 59))) {
+        e.Graphics.FillRectangle(trackBrush, ClientRectangle);
+      }
+      int barW = Math.Max(60, Width / 3);
+      using (SolidBrush barBrush = new SolidBrush(Color.FromArgb(45, 212, 191))) {
+        e.Graphics.FillRectangle(barBrush, pos, 0, barW, Height);
+      }
+    }
+
+    protected override void Dispose(bool disposing) {
+      if (disposing) {
+        StopAnimation();
+      }
+      base.Dispose(disposing);
+    }
+  }
+
   // ==================== 原生 WebView2 独立桌面窗口 ====================
   sealed class MainDeskForm : Form {
     private readonly string appUrl;
     private readonly string stateFile;
     private readonly WebView2 webView;
+    private Panel loadingOverlay;
+    private Panel loadingCard;
+    private Label loadingStatusLabel;
+    private SmoothLoadingBar loadingBar;
+    private Bitmap brandBitmap;
+    private System.Windows.Forms.Timer revealDelayTimer;
+    private System.Windows.Forms.Timer fallbackRevealTimer;
     private bool allowRealClose = false;
     private bool webViewInitialized = false;
+    private bool initialLoadRevealed = false;
     private FormWindowState lastActiveState = FormWindowState.Normal;
 
-    public MainDeskForm(string url, string iconPath, string title) {
+    public MainDeskForm(string url, string baseDirPath, string iconPath, string title, string versionText) {
       appUrl = url;
       stateFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -769,11 +920,87 @@ namespace RelayDeskLauncher {
 
       LoadWindowGeometry();
 
+      // 保持 WebView2 始终 Visible=true（置于 loadingOverlay 下方）以便 Chromium 后台正常光栅化首帧
       webView = new WebView2 {
         Dock = DockStyle.Fill,
         DefaultBackgroundColor = Color.FromArgb(7, 12, 28)
       };
+
+      loadingOverlay = new Panel {
+        Dock = DockStyle.Fill,
+        BackColor = Color.FromArgb(7, 12, 28)
+      };
+      loadingCard = new Panel {
+        Width = 460,
+        Height = 240,
+        BackColor = Color.FromArgb(7, 12, 28)
+      };
+
+      brandBitmap = LoadSharpBrandBitmap(baseDirPath, iconPath, 64);
+      PictureBox logoBox = new PictureBox {
+        Size = new Size(64, 64),
+        Left = (460 - 64) / 2,
+        Top = 10,
+        SizeMode = PictureBoxSizeMode.CenterImage,
+        BackColor = Color.Transparent,
+        Image = brandBitmap
+      };
+
+      Label titleLabel = new Label {
+        Text = "RelayDesk — AI总控指挥台",
+        AutoSize = false,
+        Width = 460,
+        Height = 38,
+        Left = 0,
+        Top = 88,
+        TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Color.FromArgb(241, 245, 249),
+        Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold)
+      };
+
+      loadingStatusLabel = new Label {
+        Text = "正在启动工作台，请稍候...",
+        AutoSize = false,
+        Width = 460,
+        Height = 28,
+        Left = 0,
+        Top = 130,
+        TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Color.FromArgb(148, 163, 184),
+        Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular)
+      };
+
+      loadingBar = new SmoothLoadingBar {
+        Width = 260,
+        Height = 4,
+        Left = (460 - 260) / 2,
+        Top = 172
+      };
+
+      Label verLabel = new Label {
+        Text = "v" + versionText + " · 本地隐私安全引擎",
+        AutoSize = false,
+        Width = 460,
+        Height = 22,
+        Left = 0,
+        Top = 190,
+        TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Color.FromArgb(71, 85, 105),
+        Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular)
+      };
+
+      loadingCard.Controls.Add(logoBox);
+      loadingCard.Controls.Add(titleLabel);
+      loadingCard.Controls.Add(loadingStatusLabel);
+      loadingCard.Controls.Add(loadingBar);
+      loadingCard.Controls.Add(verLabel);
+      loadingOverlay.Controls.Add(loadingCard);
+      loadingOverlay.Resize += (s, e) => CenterLoadingCard();
+
       Controls.Add(webView);
+      Controls.Add(loadingOverlay);
+      loadingOverlay.BringToFront();
+      CenterLoadingCard();
 
       Load += async (s, e) => {
         await InitWebViewAsync();
@@ -796,9 +1023,97 @@ namespace RelayDeskLauncher {
       };
     }
 
+    private void CenterLoadingCard() {
+      if (loadingOverlay == null || loadingCard == null) return;
+      loadingCard.Left = Math.Max(0, (loadingOverlay.ClientSize.Width - loadingCard.Width) / 2);
+      loadingCard.Top = Math.Max(0, (loadingOverlay.ClientSize.Height - loadingCard.Height) / 2 - 12);
+    }
+
+    private static Bitmap LoadSharpBrandBitmap(string baseDirPath, string iconFilePath, int targetSize) {
+      try {
+        if (!string.IsNullOrEmpty(baseDirPath)) {
+          string pngPath = Path.Combine(baseDirPath, "app", "icon.png");
+          if (File.Exists(pngPath)) {
+            // 读取字节到内存流，避免锁定磁盘上的 app\icon.png
+            byte[] bytes = File.ReadAllBytes(pngPath);
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (Image src = Image.FromStream(ms)) {
+              Bitmap bmp = new Bitmap(targetSize, targetSize);
+              using (Graphics g = Graphics.FromImage(bmp)) {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+                g.DrawImage(src, 0, 0, targetSize, targetSize);
+              }
+              return bmp;
+            }
+          }
+        }
+      } catch {}
+      try {
+        if (!string.IsNullOrEmpty(iconFilePath) && File.Exists(iconFilePath)) {
+          using (Icon ic = new Icon(iconFilePath, targetSize, targetSize)) {
+            return ic.ToBitmap();
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    private void HideLoadingOverlay() {
+      initialLoadRevealed = true;
+      try {
+        if (revealDelayTimer != null) {
+          revealDelayTimer.Stop();
+          revealDelayTimer.Dispose();
+          revealDelayTimer = null;
+        }
+      } catch {}
+      try {
+        if (fallbackRevealTimer != null) {
+          fallbackRevealTimer.Stop();
+          fallbackRevealTimer.Dispose();
+          fallbackRevealTimer = null;
+        }
+      } catch {}
+      try {
+        if (loadingBar != null) {
+          loadingBar.StopAnimation();
+        }
+      } catch {}
+      try {
+        if (loadingOverlay != null && !loadingOverlay.IsDisposed) {
+          loadingOverlay.Visible = false;
+          Controls.Remove(loadingOverlay);
+          loadingOverlay.Dispose();
+        }
+        loadingOverlay = null;
+        loadingCard = null;
+        loadingStatusLabel = null;
+        loadingBar = null;
+      } catch {}
+      try {
+        if (brandBitmap != null) {
+          brandBitmap.Dispose();
+          brandBitmap = null;
+        }
+      } catch {}
+      try {
+        if (webView != null && !webView.IsDisposed) {
+          webView.Focus();
+        }
+      } catch {}
+    }
+
     private async Task InitWebViewAsync() {
       if (webViewInitialized) return;
       webViewInitialized = true;
+
+      // 并行等待 Node.js 后台端口就绪，同时初始化 WebView2 运行环境
+      Task<bool> backendTask = Program.WaitForBackendReadyAsync(25000);
+      string webViewInitError = null;
+
       try {
         string userDataDir = Path.Combine(
           Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -808,6 +1123,11 @@ namespace RelayDeskLauncher {
         Directory.CreateDirectory(userDataDir);
         CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
         await webView.EnsureCoreWebView2Async(env);
+
+        // EnsureCoreWebView2Async 创建原生子窗口后，确保品牌加载遮罩仍覆盖在最顶层
+        if (loadingOverlay != null && !loadingOverlay.IsDisposed && !initialLoadRevealed) {
+          loadingOverlay.BringToFront();
+        }
 
         CoreWebView2 core = webView.CoreWebView2;
         // 安全最小权限配置：关闭宿主 COM 桥接与非必要 WebMessage 通道
@@ -836,11 +1156,60 @@ namespace RelayDeskLauncher {
           }
         };
 
+        core.NavigationCompleted += (sender, args) => {
+          if (initialLoadRevealed || IsDisposed) return;
+          if (revealDelayTimer == null) {
+            revealDelayTimer = new System.Windows.Forms.Timer { Interval = 80 };
+            revealDelayTimer.Tick += (ts, te) => {
+              HideLoadingOverlay();
+            };
+            revealDelayTimer.Start();
+          }
+        };
+
+        if (!backendTask.IsCompleted && loadingStatusLabel != null && !loadingStatusLabel.IsDisposed) {
+          loadingStatusLabel.Text = "正在连接本地后台服务，请稍候...";
+        }
+
+        bool ready = await backendTask;
+        if (!ready) {
+          HideLoadingOverlay();
+          if (!Program.IsExiting) {
+            Program.ShowBackendStartupFailureAndExit();
+          }
+          return;
+        }
+
+        if (!initialLoadRevealed && !IsDisposed) {
+          fallbackRevealTimer = new System.Windows.Forms.Timer { Interval = 6000 };
+          fallbackRevealTimer.Tick += (ts, te) => {
+            HideLoadingOverlay();
+          };
+          fallbackRevealTimer.Start();
+        }
+
         core.Navigate(appUrl);
       } catch (Exception ex) {
-        Program.AppendLog("[WV2] 初始化原生窗口异常: " + ex.Message);
+        webViewInitError = ex.Message;
+      }
+
+      if (webViewInitError != null) {
+        HideLoadingOverlay();
+        Program.AppendLog("[WV2] 初始化原生窗口异常: " + webViewInitError);
+        bool ready = false;
+        try {
+          ready = await backendTask;
+        } catch {
+          ready = false;
+        }
+        if (!ready) {
+          if (!Program.IsExiting) {
+            Program.ShowBackendStartupFailureAndExit();
+          }
+          return;
+        }
         MessageBox.Show(
-          "初始化独立窗口失败（" + ex.Message + "），将自动切换至临时隔离窗口打开。",
+          "初始化独立窗口失败（" + webViewInitError + "），将自动切换至临时隔离窗口打开。",
           "RelayDesk",
           MessageBoxButtons.OK,
           MessageBoxIcon.Warning
@@ -886,6 +1255,7 @@ namespace RelayDeskLauncher {
     }
 
     private void CleanupWebView() {
+      HideLoadingOverlay();
       try {
         if (webView != null && !webView.IsDisposed) {
           Controls.Remove(webView);
