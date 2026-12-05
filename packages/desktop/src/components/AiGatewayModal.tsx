@@ -283,7 +283,6 @@ function detectKeyProviderClient(apiKey: string): { family: string; name: string
   if (/^nvapi-[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'nvidia_nim', name: 'NVIDIA NIM (英伟达)' };
   if (/^sk-or-(?:v1-)?[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'openrouter', name: 'OpenRouter' };
   if (/^gsk_[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'groq', name: 'Groq Cloud' };
-  if (/^(?:ghp_|github_pat_)[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'github_models', name: 'GitHub Models' };
   return null;
 }
 
@@ -2403,7 +2402,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                   </div>
                 )}
                 <p className="text-slate-300 leading-relaxed">
-                  直接粘贴纯海外大厂 API Key，系统将根据前缀<strong className="text-mint-300">实时识别所属公司</strong>（Google <code className="text-slate-200">AIza...</code> / Groq <code className="text-slate-200">gsk_...</code> / GitHub <code className="text-slate-200">github_pat_...</code> / 英伟达 <code className="text-slate-200">nvapi-...</code> / OpenRouter <code className="text-slate-200">sk-or-...</code>），Mistral / Cohere / SambaNova 点选即可导入。
+                  直接粘贴纯海外大厂 API Key，系统将根据前缀<strong className="text-mint-300">实时识别所属公司</strong>（Google <code className="text-slate-200">AIza...</code> / Groq <code className="text-slate-200">gsk_...</code> / 英伟达 <code className="text-slate-200">nvapi-...</code> / OpenRouter <code className="text-slate-200">sk-or-...</code>），Mistral / Cohere / SambaNova 点选即可导入。
                 </p>
 
                 {!smartDetected && smartManualFamily !== 'auto' && activeBundle && (
