@@ -1212,7 +1212,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                       欢迎使用 RelayDesk · 30 秒激活免费云端 AI 引擎
                     </div>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      无需等待下载几个 GB 的本地大模型！直接粘贴任意免费平台 Key（Google / 英伟达 / OpenRouter / Groq），系统自动识别厂商并立即启用；如需断网或额度耗尽时自动无感接管，也可一键检测电脑配置安装本地模型兜底。
+                      无需等待下载几个 GB 的本地大模型！直接粘贴任意免费平台 Key（Google / Groq / Cloudflare / 英伟达 / OpenRouter），系统自动识别厂商并立即启用；如需断网或额度耗尽时自动无感接管，也可一键检测电脑配置安装本地模型兜底。
                     </p>
                   </div>
 
@@ -1220,6 +1220,8 @@ export const AiGatewayModal: React.FC<Props> = ({
                     <button
                       onClick={() => {
                         setGoogleError('');
+                        setGoogleKey('');
+                        setSmartCfAccountInput('');
                         setSmartManualFamily('auto');
                         setShowGoogleModal(true);
                       }}
@@ -1515,6 +1517,8 @@ export const AiGatewayModal: React.FC<Props> = ({
                         <button
                           onClick={() => {
                             setGoogleError('');
+                            setGoogleKey('');
+                            setSmartCfAccountInput('');
                             setSmartManualFamily('auto');
                             setShowGoogleModal(true);
                           }}
@@ -2175,20 +2179,21 @@ export const AiGatewayModal: React.FC<Props> = ({
               {(channelForm.provider.includes('cloudflare') || channelForm.base_url.includes('api.cloudflare.com')) && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
                   <label className="text-[11px] text-amber-200 font-semibold">
-                    Cloudflare Account ID（填入后自动拼装下方 Base URL）
+                    Cloudflare Account ID（支持直接粘贴整段 Cloudflare 后台网址，自动提取并拼装下方 Base URL）
                   </label>
                   <input
                     type="text"
                     value={channelForm.cfAccountId}
                     onChange={(e) => {
-                      const val = e.target.value.trim();
+                      const rawVal = e.target.value.trim();
+                      const cleanId = extractCfAccountIdClient(rawVal) || rawVal;
                       setChannelForm((prev) => ({
                         ...prev,
-                        cfAccountId: val,
-                        base_url: `https://api.cloudflare.com/client/v4/accounts/${val || 'YOUR_ACCOUNT_ID'}/ai/v1`,
+                        cfAccountId: cleanId,
+                        base_url: `https://api.cloudflare.com/client/v4/accounts/${cleanId || 'YOUR_ACCOUNT_ID'}/ai/v1`,
                       }));
                     }}
-                    placeholder="粘贴 32 位字母数字 Account ID"
+                    placeholder="粘贴 32 位 Account ID 或 https://dash.cloudflare.com/xxx/ai/models"
                     className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 text-white font-mono text-xs"
                   />
                 </div>
@@ -2275,7 +2280,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                   autoComplete="new-password"
                   value={channelForm.api_key}
                   onChange={(e) => setChannelForm((p) => ({ ...p, api_key: e.target.value }))}
-                  placeholder="粘贴您的免费平台 API Key（自动识别 Google / 英伟达 / OpenRouter / Groq）"
+                  placeholder="粘贴您的免费平台 API Key（自动识别 Google / Groq / Cloudflare / 英伟达 / OpenRouter）"
                   className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 text-white font-mono"
                 />
                 {(() => {
