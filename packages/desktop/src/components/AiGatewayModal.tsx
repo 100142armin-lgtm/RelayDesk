@@ -283,7 +283,13 @@ function detectKeyProviderClient(apiKey: string): { family: string; name: string
   if (/^nvapi-[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'nvidia_nim', name: 'NVIDIA NIM (英伟达)' };
   if (/^sk-or-(?:v1-)?[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'openrouter', name: 'OpenRouter' };
   if (/^gsk_[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'groq', name: 'Groq Cloud' };
+  if (/^(?:cfut_|cfat_)[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'cloudflare', name: 'Cloudflare Workers AI' };
   return null;
+}
+
+function extractCfAccountIdClient(raw: string): string {
+  const m = String(raw || '').trim().match(/([a-f0-9]{32})/i);
+  return m ? m[1].toLowerCase() : '';
 }
 
 function getFamilyFromBaseUrlClient(baseUrl: string): string {
@@ -413,6 +419,7 @@ export const AiGatewayModal: React.FC<Props> = ({
   const [googleTag, setGoogleTag] = useState<string>('号1');
   const [googleKey, setGoogleKey] = useState<string>('');
   const [smartManualFamily, setSmartManualFamily] = useState<string>('auto');
+  const [smartCfAccountInput, setSmartCfAccountInput] = useState<string>('');
   const [googleError, setGoogleError] = useState<string>('');
   const [importingGoogle, setImportingGoogle] = useState<boolean>(false);
   const [fixingGroupId, setFixingGroupId] = useState<string>('');
@@ -879,6 +886,7 @@ export const AiGatewayModal: React.FC<Props> = ({
           apiKey: googleKey.trim(),
           tag: googleTag.trim(),
           providerFamily: chosenFamily,
+          cfAccountId: chosenFamily === 'cloudflare' ? extractCfAccountIdClient(smartCfAccountInput) || smartCfAccountInput.trim() : undefined,
         }),
       });
       const data = await res.json();
@@ -890,6 +898,7 @@ export const AiGatewayModal: React.FC<Props> = ({
       setShowGoogleModal(false);
       setGoogleKey('');
       setSmartManualFamily('auto');
+      setSmartCfAccountInput('');
       onStateChanged();
       showToast(`⚡ 已自动识别并导入【${data.providerName}】（新增 ${data.added}，更新 ${data.updated} 个模型）`);
     } finally {
@@ -1645,6 +1654,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                                       } else {
                                         setGoogleError('');
                                         setGoogleKey('');
+                                        setSmartCfAccountInput('');
                                         setSmartManualFamily(p.id);
                                         setShowGoogleModal(true);
                                       }
@@ -2402,7 +2412,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                   </div>
                 )}
                 <p className="text-slate-300 leading-relaxed">
-                  直接粘贴纯海外大厂 API Key，系统将根据前缀<strong className="text-mint-300">实时识别所属公司</strong>（Google <code className="text-slate-200">AIza...</code> / Groq <code className="text-slate-200">gsk_...</code> / 英伟达 <code className="text-slate-200">nvapi-...</code> / OpenRouter <code className="text-slate-200">sk-or-...</code>），Mistral / Cohere / SambaNova 点选即可导入。
+                  直接粘贴纯海外大厂 API Key，系统将根据前缀<strong className="text-mint-300">实时识别所属公司</strong>（Google <code className="text-slate-200">AIza...</code> / Groq <code className="text-slate-200">gsk_...</code> / Cloudflare <code className="text-slate-200">cfut_...</code> / 英伟达 <code className="text-slate-200">nvapi-...</code> / OpenRouter <code className="text-slate-200">sk-or-...</code>），Mistral / Cohere / SambaNova 点选即可导入。
                 </p>
 
                 {!smartDetected && smartManualFamily !== 'auto' && activeBundle && (
@@ -2430,7 +2440,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                       setGoogleKey(e.target.value);
                       setGoogleError('');
                     }}
-                    placeholder="粘贴 AIza... / nvapi-... / sk-or-... / gsk_... 等任意平台密钥"
+                    placeholder="粘贴 AIza... / gsk_... / cfut_... / nvapi-... / sk-or-... 等任意平台密钥"
                     className="w-full px-3 py-2 rounded-lg bg-navy-950 border border-slate-700 focus:border-mint-400 text-white font-mono outline-none"
                   />
                 </div>
@@ -2476,6 +2486,32 @@ export const AiGatewayModal: React.FC<Props> = ({
                     </div>
                   </div>
                 ) : null}
+
+                {activeFamily === 'cloudflare' && (() => {
+                  const extractedCfId = extractCfAccountIdClient(smartCfAccountInput);
+                  return (
+                    <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-400/35 space-y-1.5">
+                      <label className="text-[11px] text-sky-200 font-semibold block">
+                        Cloudflare 32 位 Account ID（可直接粘贴整段 Cloudflare 后台网址，系统自动提取；留空将尝试自动查询）
+                      </label>
+                      <input
+                        type="text"
+                        value={smartCfAccountInput}
+                        onChange={(e) => {
+                          setSmartCfAccountInput(e.target.value);
+                          setGoogleError('');
+                        }}
+                        placeholder="粘贴 https://dash.cloudflare.com/xxx/ai/models 或 32 位 Account ID"
+                        className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 focus:border-sky-400 text-white font-mono text-[11px] outline-none"
+                      />
+                      {extractedCfId && (
+                        <div className="text-[11px] text-emerald-300 font-mono">
+                          ✅ 已自动提取 32 位 Account ID：{extractedCfId}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-1">
                   <label className="text-[11px] text-slate-400">账号备注标签（填不同标签如 号1 / 号2 即可多号叠加互不覆盖）</label>
