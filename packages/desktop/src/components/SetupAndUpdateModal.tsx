@@ -50,6 +50,19 @@ export interface EnvCheckResult {
   };
   activeModel: { id: string; name: string };
   activeInstalled: boolean;
+  aiRoutingMode?: 'gateway_first' | 'local_only' | 'local_first' | 'gateway_only';
+  gatewaySummary?: {
+    enabled: boolean;
+    listening: boolean;
+    activePort: number;
+    portShifted: boolean;
+    allowLan: boolean;
+    baseUrl: string;
+    readyChannels: number;
+    cloudReadyChannels: number;
+    totalChannels: number;
+    aiRoutingMode: string;
+  };
   needsSetup: boolean;
   setupState: SetupTaskState;
   updateManifestUrl: string;
@@ -90,6 +103,7 @@ interface Props {
   onRefreshEnv: () => Promise<void>;
   onCheckUpdates: () => Promise<UpdateCheckResult | null>;
   onFactoryReset?: (mode: 'keep_rules' | 'full_wipe') => void;
+  onOpenGateway?: () => void;
   onClose: () => void;
 }
 
@@ -146,6 +160,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   onRefreshEnv,
   onCheckUpdates,
   onFactoryReset,
+  onOpenGateway,
   onClose,
 }) => {
   const [setupState, setSetupState] = useState<SetupTaskState>(
@@ -324,7 +339,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                 本地隐私 AI 引擎体检 · 智能模型匹配与热更新中心
               </h2>
               <p className="text-xs text-slate-400">
-                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.8.5'}
+                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.9.0'}
               </p>
             </div>
           </div>
@@ -338,13 +353,30 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
 
         {/* 内容区 */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* 1. 硬件体检结果 */}
+          {onOpenGateway && (envInfo?.gatewaySummary?.cloudReadyChannels || 0) === 0 && (
+            <div className="bg-gradient-to-r from-sky-500/12 to-mint-400/12 border border-mint-400/35 rounded-xl p-3 flex items-center justify-between gap-3">
+              <div className="text-xs text-slate-200 leading-relaxed">
+                <strong className="text-mint-300">觉得本机显卡配置偏低或不想等下载？</strong>
+                <span className="text-slate-400 ml-1.5">
+                  可先回 AI 算力中心极速接入免费云端 Key 秒级启用，本地模型以后再装兜底也完全没问题。
+                </span>
+              </div>
+              <button
+                onClick={onOpenGateway}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-mint-400 hover:bg-mint-300 text-navy-950 transition shrink-0"
+              >
+                ← 去算力中心接入 Key
+              </button>
+            </div>
+          )}
+
+          {/* 1. 硬件体检结果（安装本地兜底前必经步骤） */}
           {envInfo && (
             <div className="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-mint-400 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" />
-                  本机硬件智能把关：{envInfo.hardware.tierLabel}
+                  第 1 步 · 本机配置自动体检：{envInfo.hardware.tierLabel}
                 </span>
                 <span className="text-[11px] text-slate-400">
                   系统内存 {envInfo.hardware.ramGB} GB · {envInfo.hardware.cpuCores} 核 CPU
@@ -367,7 +399,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-white flex items-center gap-2">
                 <Download className="w-4 h-4 text-mint-400" />
-                一键部署本地 AI 引擎与模型（共 6 档 · 智能硬件锁保护）
+                第 2 步 · 按本机体检推荐安装本地兜底模型（硬件锁防爆显存）
               </span>
               {envInfo?.ollama?.running ? (
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
@@ -589,7 +621,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               <div className="p-3 rounded-lg bg-navy-900 border border-slate-800 space-y-1.5">
                 <div className="text-slate-400">RelayDesk 工作台软件版本（免删旧包原地热更新）</div>
                 <div className="text-white font-semibold">
-                  当前：v{envInfo?.appVersion || '0.8.5'}
+                  当前：v{envInfo?.appVersion || '0.9.0'}
                   {updateInfo?.app?.latestVersion && (
                     <span className="ml-2 text-slate-400 font-normal">
                       / 在线最新：v{updateInfo.app.latestVersion}

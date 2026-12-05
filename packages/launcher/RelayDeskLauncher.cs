@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace RelayDeskLauncher {
   static class Program {
-    private const string APP_VERSION = "0.8.8";
+    private const string APP_VERSION = "0.9.0";
     private const string WINDOW_TITLE = "RelayDesk — AI总控指挥台";
     private const string APP_URL = "http://127.0.0.1:5178";
     private const string MUTEX_NAME = "Local\\RelayDesk_SingleInstance_Mutex_v1";

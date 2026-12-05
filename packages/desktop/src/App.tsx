@@ -19,9 +19,11 @@ import {
   GoogleSheetsModal,
   GoogleSheetsSyncState,
 } from './components/GoogleSheetsModal';
+import { AiGatewayModal } from './components/AiGatewayModal';
 import {
   Bot,
   Cpu,
+  Network,
   Settings,
   AlertTriangle,
   Sparkles,
@@ -111,6 +113,7 @@ export const App: React.FC = () => {
     null
   );
   const [showModelHub, setShowModelHub] = useState<boolean>(false);
+  const [showAiGatewayModal, setShowAiGatewayModal] = useState<boolean>(false);
   const [showGoogleSheetsModal, setShowGoogleSheetsModal] = useState<boolean>(false);
   const [googleSheetsSync, setGoogleSheetsSync] = useState<GoogleSheetsSyncState>({
     enabled: false,
@@ -175,7 +178,7 @@ export const App: React.FC = () => {
           setActiveModel(data.activeModel);
         }
         if (autoOpenIfNeeded && data.needsSetup) {
-          setShowModelHub(true);
+          setShowAiGatewayModal(true);
         }
       }
     } catch {}
@@ -427,7 +430,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.8.8'}
+                  v{envInfo?.appVersion || '0.9.0'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -453,22 +456,65 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* 中部状态胶囊（紧凑排列，绝不挤压右侧按钮） */}
+          {/* 中部状态胶囊（左：本机兜底与更新中心；右：云端模型网关，职责清晰不重复） */}
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowModelHub(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 hover:border-mint-400/60 transition text-xs max-w-[260px]"
-              title="管理本地模型、检测软件更新或执行恢复初始设置"
+              onClick={() => {
+                void refreshEnvCheck(false);
+                setShowModelHub(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 hover:border-mint-400/60 transition text-xs max-w-[220px]"
+              title="检测电脑配置、安装/切换本地兜底模型、热更新与恢复初始设置"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  envInfo?.activeInstalled && envInfo?.ollama?.running
+                    ? 'bg-emerald-400'
+                    : 'bg-slate-500'
+                }`}
+              />
               <Cpu className="w-3.5 h-3.5 text-mint-400 shrink-0" />
-              <strong className="text-white truncate">{activeModel.name}</strong>
-              {(envInfo?.needsSetup ||
-                updateInfo?.app?.hasUpdate ||
-                updateInfo?.ollama?.hasUpdate) && (
+              <strong className="text-white truncate">
+                {envInfo?.activeInstalled
+                  ? `本机: ${activeModel.name.split(' ')[0]}`
+                  : '本机兜底未装'}
+              </strong>
+              {(updateInfo?.app?.hasUpdate || updateInfo?.ollama?.hasUpdate) && (
                 <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
-                  {envInfo?.needsSetup ? '需初始化' : '有新版'}
+                  有新版
                 </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setShowAiGatewayModal(true)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition text-xs ${
+                envInfo?.needsSetup
+                  ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/25'
+                  : envInfo?.gatewaySummary?.listening
+                  ? 'bg-sky-500/10 border-sky-400/40 text-sky-200 hover:border-mint-400/70'
+                  : 'bg-navy-950 border-slate-800 text-slate-300 hover:border-mint-400/60 hover:text-white'
+              }`}
+              title="管理多平台免费 AI 算力账号与本地 OpenAI 标准接口共享"
+            >
+              <Network className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="font-semibold">
+                {(envInfo?.gatewaySummary?.cloudReadyChannels || 0) > 0
+                  ? `算力中心 (${envInfo?.gatewaySummary?.cloudReadyChannels})`
+                  : '算力中心'}
+              </span>
+              {envInfo?.needsSetup ? (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
+                  添加 Key
+                </span>
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    envInfo?.gatewaySummary?.listening
+                      ? 'bg-emerald-400 animate-pulse'
+                      : 'bg-slate-600'
+                  }`}
+                />
               )}
             </button>
 
@@ -578,7 +624,7 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.8.4'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
+                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.0'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
                   <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300 font-mono">
                     chrome://extensions/
                   </code>{' '}
@@ -1157,7 +1203,29 @@ export const App: React.FC = () => {
               sendAction('FACTORY_RESET', { mode });
               setSelectedThreadId('');
             }}
+            onOpenGateway={() => {
+              setShowModelHub(false);
+              setShowAiGatewayModal(true);
+            }}
             onClose={() => setShowModelHub(false)}
+          />
+        )}
+
+        {/* 弹窗 2.5：AI 模型网关 / 多免费渠道轮询池 / 对外 OpenAI 接口共享 */}
+        {showAiGatewayModal && (
+          <AiGatewayModal
+            localInstalled={Boolean(envInfo?.activeInstalled)}
+            localRunning={Boolean(envInfo?.ollama?.running)}
+            recommendedLocalModel={envInfo?.hardware?.recommendedModel || ''}
+            hardwareTierLabel={envInfo?.hardware?.tierLabel || ''}
+            onOpenLocalSetup={() => {
+              setShowAiGatewayModal(false);
+              void refreshEnvCheck(false);
+              setShowModelHub(true);
+            }}
+            onClose={() => setShowAiGatewayModal(false)}
+            onStateChanged={() => void refreshEnvCheck(false)}
+            showToast={showToast}
           />
         )}
 
