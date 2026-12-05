@@ -5,6 +5,10 @@ dist-electron/
 relaydesk-state.json
 *state*.json
 gsheets-auth*.json
+ai-gateway-config*.json
+ai-gateway-usage*.json
+*.local.json
+*.bak
 *credentials*.json
 *client_secret*.json
 .env
