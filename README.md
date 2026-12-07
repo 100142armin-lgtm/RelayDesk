@@ -12,6 +12,6 @@
 
 ## 快速上手
 
-1. **启动软件**：前往 [Releases](https://github.com/100142armin-lgtm/RelayDesk/releases/latest) 下载最新安装包并解压，双击 `1-主软件工作台\RelayDesk.exe` 启动，按引导接入云端 API Key 或初始化本机模型。
+1. **启动软件**：前往 [Releases](https://github.com/100142armin-lgtm/RelayDesk/releases/latest) 按电脑系统下载对应安装包（Windows / macOS M 芯片 / macOS Intel），解压后双击 `RelayDesk.exe` 或 `RelayDesk.app` 启动，按引导接入云端 API Key 或初始化本机模型。
 2. **加载插件**：在 Chrome / Edge 打开 `chrome://extensions`（开启开发者模式），点击**加载已解压的扩展程序**，选择 `2-浏览器插件\RelayDesk-Chrome-Extension`。
 3. **开始接待**：登录 WhatsApp Web 并为账号配置规则，将目标客户移入 **AI 接待** 分类夹，点击顶部**启动运行**即可。

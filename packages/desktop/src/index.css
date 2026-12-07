@@ -2,17 +2,395 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==================== 1. 全局字体锐化与 3 档字号体系 ==================== */
+@layer base {
+  html {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    -webkit-font-smoothing: subpixel-antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  html[data-font-scale="normal"] {
+    font-size: 16px;
+  }
+
+  html[data-font-scale="large"] {
+    font-size: 18px;
+  }
+
+  html[data-font-scale="xlarge"] {
+    font-size: 20px;
+  }
+
+  body {
+    font-weight: 450;
+    line-height: 1.55;
+  }
+}
+
+/* 消灭 9px / 10px / 11px 蚂蚁字，全部改用 rem 随 3 档字号平滑放大 */
+.text-\[9px\],
+.text-\[10px\] {
+  font-size: 0.75rem !important;
+  line-height: 1.4 !important;
+}
+
+.text-\[11px\] {
+  font-size: 0.8125rem !important;
+  line-height: 1.45 !important;
+}
+
+.text-xs {
+  font-size: 0.8125rem !important;
+  line-height: 1.5 !important;
+}
+
+.text-sm {
+  font-size: 0.9375rem !important;
+  line-height: 1.58 !important;
+}
+
+/* ==================== 2. 高对比夜间模式（默认）增强 ==================== */
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-slate-500\/80 {
+  color: #a6b7ce !important;
+}
+
+html[data-theme="dark"] .text-slate-400 {
+  color: #cbd8e8 !important;
+}
+
+html[data-theme="dark"] .text-slate-300,
+html[data-theme="dark"] .text-slate-300\/85 {
+  color: #e2eaf4 !important;
+}
+
+html[data-theme="dark"] .text-slate-200 {
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="dark"] .border-slate-800,
+html[data-theme="dark"] .border-slate-800\/90,
+html[data-theme="dark"] .border-slate-800\/80,
+html[data-theme="dark"] .border-slate-800\/60 {
+  border-color: #253451 !important;
+}
+
+html[data-theme="dark"] .border-slate-700,
+html[data-theme="dark"] .border-slate-700\/80,
+html[data-theme="dark"] .border-slate-700\/70,
+html[data-theme="dark"] .border-slate-700\/50 {
+  border-color: #3a4f74 !important;
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #94a7c2 !important;
+}
+
+/* ==================== 3. 清晰日间护眼模式（高对比白/暖灰底 + 深炭黑字） ==================== */
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background-color: #eef2f7 !important;
+  color: #0f172a !important;
+}
+
+/* 背景层级：主底色微灰白、卡片/顶栏/弹窗纯白、次级区块浅蓝灰 */
+html[data-theme="light"] .bg-navy-950,
+html[data-theme="light"] .bg-navy-950\/90,
+html[data-theme="light"] .bg-navy-950\/80,
+html[data-theme="light"] .bg-navy-950\/70,
+html[data-theme="light"] .bg-navy-950\/60,
+html[data-theme="light"] .bg-navy-950\/50,
+html[data-theme="light"] .bg-navy-950\/40 {
+  background-color: #f1f5f9 !important;
+}
+
+html[data-theme="light"] .bg-navy-900,
+html[data-theme="light"] .bg-navy-900\/95,
+html[data-theme="light"] .bg-navy-900\/90,
+html[data-theme="light"] .bg-navy-900\/80,
+html[data-theme="light"] .bg-navy-900\/70,
+html[data-theme="light"] .bg-navy-900\/50,
+html[data-theme="light"] .bg-slate-900,
+html[data-theme="light"] .bg-slate-900\/90 {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .bg-navy-800\/90,
+html[data-theme="light"] .bg-slate-800,
+html[data-theme="light"] .bg-slate-800\/80 {
+  background-color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] .bg-slate-700 {
+  background-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] .hover\:bg-slate-800:hover,
+html[data-theme="light"] .hover\:bg-slate-700:hover {
+  background-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] .bg-black\/70,
+html[data-theme="light"] .bg-black\/75 {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+
+/* 输入框在日间模式下强制纯白底 + 深色清晰边框 */
+html[data-theme="light"] input,
+html[data-theme="light"] textarea,
+html[data-theme="light"] select {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] select option {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* 日间文字层级（深炭黑主字 + 深石板灰次字，杜绝浅灰发虚） */
+html[data-theme="light"] .text-white,
+html[data-theme="light"] .text-slate-100,
+html[data-theme="light"] .text-slate-200 {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .text-slate-300,
+html[data-theme="light"] .text-slate-300\/85 {
+  color: #1e293b !important;
+}
+
+html[data-theme="light"] .text-slate-400 {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] .text-slate-500,
+html[data-theme="light"] .text-slate-500\/80 {
+  color: #475569 !important;
+}
+
+html[data-theme="light"] .hover\:text-white:hover {
+  color: #020617 !important;
+}
+
+/* 保留实心深色/彩色按钮上的纯白文字，防止误转黑 */
+html[data-theme="light"] .bg-rose-500.text-white,
+html[data-theme="light"] .bg-rose-600.text-white,
+html[data-theme="light"] .bg-sky-500.text-white,
+html[data-theme="light"] .bg-emerald-600.text-white,
+html[data-theme="light"] .bg-rose-500 .text-white,
+html[data-theme="light"] .bg-rose-600 .text-white {
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] .text-navy-950 {
+  color: #061325 !important;
+}
+
+/* 日间语义强调色（全部加深至高对比度 WCAG AAA 级） */
+html[data-theme="light"] .text-mint-400,
+html[data-theme="light"] .text-mint-300,
+html[data-theme="light"] .text-mint-400\/95,
+html[data-theme="light"] .text-mint-400\/80,
+html[data-theme="light"] .text-emerald-200,
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-300\/90,
+html[data-theme="light"] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html[data-theme="light"] .text-amber-200,
+html[data-theme="light"] .text-amber-200\/95,
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-300\/90,
+html[data-theme="light"] .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html[data-theme="light"] .text-sky-200,
+html[data-theme="light"] .text-sky-300,
+html[data-theme="light"] .text-sky-400,
+html[data-theme="light"] .text-cyan-200,
+html[data-theme="light"] .text-cyan-300,
+html[data-theme="light"] .text-blue-300 {
+  color: #0369a1 !important;
+}
+
+html[data-theme="light"] .text-indigo-200,
+html[data-theme="light"] .text-indigo-200\/90,
+html[data-theme="light"] .text-indigo-300,
+html[data-theme="light"] .text-indigo-300\/80,
+html[data-theme="light"] .text-indigo-400 {
+  color: #4338ca !important;
+}
+
+html[data-theme="light"] .text-violet-200,
+html[data-theme="light"] .text-violet-300,
+html[data-theme="light"] .text-purple-300,
+html[data-theme="light"] .text-purple-400 {
+  color: #6d28d9 !important;
+}
+
+html[data-theme="light"] .text-rose-200,
+html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] .text-rose-400,
+html[data-theme="light"] .text-rose-400\/90 {
+  color: #be123c !important;
+}
+
+/* 日间半透明彩色徽章/卡片柔和实底 */
+html[data-theme="light"] .bg-mint-400\/10,
+html[data-theme="light"] .bg-mint-400\/15,
+html[data-theme="light"] .bg-mint-400\/20,
+html[data-theme="light"] .bg-mint-400\/25,
+html[data-theme="light"] .bg-emerald-500\/10,
+html[data-theme="light"] .bg-emerald-500\/15,
+html[data-theme="light"] .bg-emerald-500\/20,
+html[data-theme="light"] .bg-emerald-500\/25,
+html[data-theme="light"] .bg-emerald-500\/30,
+html[data-theme="light"] .bg-emerald-400\/20 {
+  background-color: #ecfdf5 !important;
+}
+
+html[data-theme="light"] .bg-sky-500\/10,
+html[data-theme="light"] .bg-sky-500\/15,
+html[data-theme="light"] .bg-sky-500\/20,
+html[data-theme="light"] .bg-sky-500\/25,
+html[data-theme="light"] .bg-cyan-500\/15,
+html[data-theme="light"] .bg-cyan-500\/25,
+html[data-theme="light"] .bg-blue-500\/20 {
+  background-color: #f0f9ff !important;
+}
+
+html[data-theme="light"] .bg-amber-500\/5,
+html[data-theme="light"] .bg-amber-500\/10,
+html[data-theme="light"] .bg-amber-500\/15,
+html[data-theme="light"] .bg-amber-500\/20,
+html[data-theme="light"] .bg-amber-500\/25,
+html[data-theme="light"] .bg-amber-400\/20 {
+  background-color: #fffbeb !important;
+}
+
+html[data-theme="light"] .bg-rose-500\/5,
+html[data-theme="light"] .bg-rose-500\/10,
+html[data-theme="light"] .bg-rose-500\/15,
+html[data-theme="light"] .bg-rose-500\/20,
+html[data-theme="light"] .bg-rose-500\/25,
+html[data-theme="light"] .bg-rose-500\/35,
+html[data-theme="light"] .bg-rose-950\/20 {
+  background-color: #fff1f2 !important;
+}
+
+html[data-theme="light"] .bg-indigo-500\/10,
+html[data-theme="light"] .bg-indigo-500\/15,
+html[data-theme="light"] .bg-indigo-500\/20,
+html[data-theme="light"] .bg-indigo-500\/30 {
+  background-color: #eef2ff !important;
+}
+
+html[data-theme="light"] .bg-violet-500\/15,
+html[data-theme="light"] .bg-violet-500\/25,
+html[data-theme="light"] .bg-purple-500\/15 {
+  background-color: #f5f3ff !important;
+}
+
+/* 日间边框清晰化 */
+html[data-theme="light"] .border-slate-800,
+html[data-theme="light"] .border-slate-800\/90,
+html[data-theme="light"] .border-slate-800\/80,
+html[data-theme="light"] .border-slate-800\/60 {
+  border-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] .border-slate-700,
+html[data-theme="light"] .border-slate-700\/80,
+html[data-theme="light"] .border-slate-700\/70,
+html[data-theme="light"] .border-slate-700\/50,
+html[data-theme="light"] .border-slate-600 {
+  border-color: #94a3b8 !important;
+}
+
+html[data-theme="light"] .border-mint-400\/30,
+html[data-theme="light"] .border-mint-400\/35,
+html[data-theme="light"] .border-mint-400\/40,
+html[data-theme="light"] .border-mint-400\/50,
+html[data-theme="light"] .border-emerald-500\/25,
+html[data-theme="light"] .border-emerald-500\/30,
+html[data-theme="light"] .border-emerald-500\/35,
+html[data-theme="light"] .border-emerald-500\/40,
+html[data-theme="light"] .border-emerald-400\/40,
+html[data-theme="light"] .border-emerald-400\/45,
+html[data-theme="light"] .border-emerald-400\/50,
+html[data-theme="light"] .border-emerald-400\/60 {
+  border-color: #6ee7b7 !important;
+}
+
+html[data-theme="light"] .border-sky-400\/35,
+html[data-theme="light"] .border-sky-400\/40,
+html[data-theme="light"] .border-sky-400\/45,
+html[data-theme="light"] .border-sky-400\/60,
+html[data-theme="light"] .border-sky-500\/30,
+html[data-theme="light"] .border-sky-500\/35,
+html[data-theme="light"] .border-sky-500\/40 {
+  border-color: #7dd3fc !important;
+}
+
+html[data-theme="light"] .border-amber-400\/40,
+html[data-theme="light"] .border-amber-400\/50,
+html[data-theme="light"] .border-amber-400\/60,
+html[data-theme="light"] .border-amber-500\/25,
+html[data-theme="light"] .border-amber-500\/30,
+html[data-theme="light"] .border-amber-500\/35,
+html[data-theme="light"] .border-amber-500\/40 {
+  border-color: #fcd34d !important;
+}
+
+html[data-theme="light"] .border-rose-400\/40,
+html[data-theme="light"] .border-rose-400\/60,
+html[data-theme="light"] .border-rose-500\/30,
+html[data-theme="light"] .border-rose-500\/35,
+html[data-theme="light"] .border-rose-500\/40,
+html[data-theme="light"] .border-rose-500\/45,
+html[data-theme="light"] .border-rose-500\/50 {
+  border-color: #fda4af !important;
+}
+
+html[data-theme="light"] .border-indigo-400\/40,
+html[data-theme="light"] .border-indigo-500\/30,
+html[data-theme="light"] .border-indigo-500\/40 {
+  border-color: #a5b4fc !important;
+}
+
+/* ==================== 4. 滚动条（按明暗主题自适应） ==================== */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(11, 19, 43, 0.4);
+  background: rgba(11, 19, 43, 0.35);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 245, 212, 0.5);
+  background: rgba(0, 245, 212, 0.6);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
 }

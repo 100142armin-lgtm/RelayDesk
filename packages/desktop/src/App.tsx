@@ -41,6 +41,8 @@ import {
   RefreshCw,
   FolderInput,
   FileSpreadsheet,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 interface ConnectionStats {
@@ -53,8 +55,6 @@ interface ConnectionStats {
   outdatedPlugins?: { browserId: string; version: string }[];
   scanProgress?: ScanProgressState;
 }
-
-const BASE_DESIGN_WIDTH = 1500;
 
 const DEFAULT_INITIAL_FOLDERS: CustomerFolder[] = [
   {
@@ -132,9 +132,21 @@ export const App: React.FC = () => {
   });
   const [pluginBannerDismissed, setPluginBannerDismissed] =
     useState<boolean>(false);
-  const [winWidth, setWinWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : BASE_DESIGN_WIDTH
-  );
+  const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('relaydesk_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [fontScale, setFontScale] = useState<'normal' | 'large' | 'xlarge'>(() => {
+    try {
+      const v = localStorage.getItem('relaydesk_font_scale');
+      return v === 'large' || v === 'xlarge' ? v : 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
   const [envInfo, setEnvInfo] = useState<EnvCheckResult | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [activeModel, setActiveModel] = useState<{ id: string; name: string }>({
@@ -151,15 +163,35 @@ export const App: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    const onResize = () => setWinWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    document.documentElement.setAttribute('data-theme', themeMode);
+    try {
+      localStorage.setItem('relaydesk_theme', themeMode);
+    } catch {}
+  }, [themeMode]);
 
-  const uiScale =
-    winWidth < BASE_DESIGN_WIDTH
-      ? Math.max(0.45, winWidth / BASE_DESIGN_WIDTH)
-      : 1;
+  useEffect(() => {
+    document.documentElement.setAttribute('data-font-scale', fontScale);
+    try {
+      localStorage.setItem('relaydesk_font_scale', fontScale);
+    } catch {}
+  }, [fontScale]);
+
+  const handleToggleTheme = () => {
+    setThemeMode((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      showToast(next === 'light' ? '☀️ 已切换为「清晰日间护眼」主题' : '🌙 已切换为「高对比夜间」主题');
+      return next;
+    });
+  };
+
+  const handleCycleFontScale = () => {
+    setFontScale((prev) => {
+      const next = prev === 'normal' ? 'large' : prev === 'large' ? 'xlarge' : 'normal';
+      const label = next === 'normal' ? '标准字号 (100%)' : next === 'large' ? '舒适大字 (112%)' : '特大护眼 (125%)';
+      showToast(`🔤 已切换为：${label}`);
+      return next;
+    });
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -403,21 +435,9 @@ export const App: React.FC = () => {
 
   return (
     <div className="w-screen h-screen overflow-hidden bg-navy-950">
-      <div
-        style={
-          uiScale < 1
-            ? {
-                width: `${100 / uiScale}vw`,
-                height: `${100 / uiScale}vh`,
-                transform: `scale(${uiScale})`,
-                transformOrigin: 'top left',
-              }
-            : { width: '100vw', height: '100vh' }
-        }
-        className="flex flex-col bg-navy-950 text-slate-100 overflow-hidden"
-      >
-        {/* 顶部：WhatsApp 聚焦状态栏 + 模型/设置中心 + 扫描进度 + 启动/停止 */}
-        <header className="h-15 py-2 bg-navy-900 border-b border-slate-800 px-4 flex items-center justify-between gap-2.5 shrink-0 whitespace-nowrap">
+      <div className="w-full h-full flex flex-col bg-navy-950 text-slate-100 overflow-hidden">
+        {/* 顶部：WhatsApp 聚焦状态栏 + 视觉护眼调节 + 模型/设置中心 + 启动/停止 */}
+        <header className="min-h-[60px] py-2 bg-navy-900 border-b border-slate-800 px-4 flex items-center justify-between gap-2.5 shrink-0 whitespace-nowrap overflow-x-auto">
           <div className="flex items-center gap-3">
             <img
               src="/icon.png"
@@ -430,7 +450,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
-                  v{envInfo?.appVersion || '0.9.1'}
+                  v{envInfo?.appVersion || '0.9.2'}
                 </span>
                 <span
                   className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
@@ -553,8 +573,45 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* 右侧：Google 表格同步 + 启动 AI 接待 + 错峰扫描未回复客户 */}
+          {/* 右侧：明暗主题 + 字号大小 + Google 表格同步 + 启动 AI 接待 + 错峰扫描未回复客户 */}
           <div className="flex items-center gap-2">
+            <div className="inline-flex items-center rounded-xl bg-navy-950 border border-slate-700 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                title="一键切换「高对比夜间」与「清晰日间护眼」主题（本机自动记忆）"
+              >
+                {themeMode === 'dark' ? (
+                  <>
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                    <span>日间</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>夜间</span>
+                  </>
+                )}
+              </button>
+              <span className="w-px h-4 bg-slate-700 mx-0.5" />
+              <button
+                type="button"
+                onClick={handleCycleFontScale}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                title="点击循环切换字号：标准 → 舒适大字 → 特大护眼（本机自动记忆）"
+              >
+                <span className="font-mono text-mint-400">Aa</span>
+                <span>
+                  {fontScale === 'normal'
+                    ? '标准'
+                    : fontScale === 'large'
+                    ? '大字'
+                    : '特大'}
+                </span>
+              </button>
+            </div>
+
             <button
               onClick={() => setShowGoogleSheetsModal(true)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition ${
@@ -624,7 +681,7 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.1'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
+                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.2'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
                   <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300 font-mono">
                     chrome://extensions/
                   </code>{' '}
@@ -912,13 +969,13 @@ export const App: React.FC = () => {
                               </div>
                             </div>
 
-                            <div className="text-sm leading-snug font-medium whitespace-pre-wrap break-words select-text">
+                            <div className="text-sm leading-relaxed font-medium whitespace-pre-wrap break-words select-text">
                               {msg.text}
                             </div>
 
                             {msg.translatedText && (
-                              <div className="pt-1.5 border-t border-slate-700/50 text-xs text-mint-400/95 flex items-start gap-1.5 leading-snug select-text">
-                                <Globe className="w-3.5 h-3.5 text-mint-400 shrink-0 mt-0.5" />
+                              <div className="pt-1.5 border-t border-slate-700/50 text-sm text-mint-400/95 flex items-start gap-1.5 leading-relaxed select-text">
+                                <Globe className="w-4 h-4 text-mint-400 shrink-0 mt-0.5" />
                                 <span className="select-text">
                                   {msg.translatedText}
                                 </span>
@@ -1033,7 +1090,7 @@ export const App: React.FC = () => {
           </main>
 
           {/* 右栏：AI 参谋草稿与规则速览 */}
-          <aside className="w-76 xl:w-88 bg-navy-900/70 border-l border-slate-800 flex flex-col shrink-0">
+          <aside className="w-80 xl:w-96 bg-navy-900/70 border-l border-slate-800 flex flex-col shrink-0">
             <div className="p-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-mint-400" />

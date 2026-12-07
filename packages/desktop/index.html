@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark" data-font-scale="normal">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,8 +8,21 @@
     <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('relaydesk_theme');
+          var f = localStorage.getItem('relaydesk_font_scale');
+          document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+          document.documentElement.setAttribute(
+            'data-font-scale',
+            f === 'large' || f === 'xlarge' ? f : 'normal'
+          );
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-navy-950 text-slate-100 antialiased selection:bg-mint-400 selection:text-navy-950 overflow-hidden">
+  <body class="bg-navy-950 text-slate-100 selection:bg-mint-400 selection:text-navy-950 overflow-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

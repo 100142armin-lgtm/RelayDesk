@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace RelayDeskLauncher {
   static class Program {
-    private const string APP_VERSION = "0.9.1";
+    private const string APP_VERSION = "0.9.2";
     private const string WINDOW_TITLE = "RelayDesk — AI总控指挥台";
     private const string APP_URL = "http://127.0.0.1:5178";
     private const string MUTEX_NAME = "Local\\RelayDesk_SingleInstance_Mutex_v1";
@@ -52,6 +52,23 @@ namespace RelayDeskLauncher {
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+    private static void EnableHighDpiAwareness() {
+      try {
+        if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return;
+      } catch {}
+      try {
+        SetProcessDPIAware();
+      } catch {}
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WINTRUST_FILE_INFO {
@@ -173,6 +190,7 @@ namespace RelayDeskLauncher {
         return;
       }
 
+      EnableHighDpiAwareness();
       Application.EnableVisualStyles();
       Application.SetCompatibleTextRenderingDefault(false);
 
@@ -910,9 +928,12 @@ namespace RelayDeskLauncher {
 
       Text = title;
       BackColor = Color.FromArgb(7, 12, 28);
-      MinimumSize = new Size(960, 620);
-      Width = 1440;
-      Height = 900;
+      Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+      int defW = Math.Min(1520, Math.Max(1040, wa.Width - 60));
+      int defH = Math.Min(940, Math.Max(660, wa.Height - 60));
+      MinimumSize = new Size(Math.Min(960, wa.Width), Math.Min(620, wa.Height));
+      Width = defW;
+      Height = defH;
       StartPosition = FormStartPosition.CenterScreen;
       if (File.Exists(iconPath)) {
         try { Icon = new Icon(iconPath); } catch {}
