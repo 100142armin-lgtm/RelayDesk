@@ -113,6 +113,8 @@ export const App: React.FC = () => {
     null
   );
   const [showModelHub, setShowModelHub] = useState<boolean>(false);
+  const [showUpdatePrompt, setShowUpdatePrompt] = useState<boolean>(false);
+  const [autoStartAppUpdate, setAutoStartAppUpdate] = useState<boolean>(false);
   const [showAiGatewayModal, setShowAiGatewayModal] = useState<boolean>(false);
   const [showGoogleSheetsModal, setShowGoogleSheetsModal] = useState<boolean>(false);
   const [googleSheetsSync, setGoogleSheetsSync] = useState<GoogleSheetsSyncState>({
@@ -216,12 +218,21 @@ export const App: React.FC = () => {
     } catch {}
   };
 
-  const checkForUpdates = async (): Promise<UpdateCheckResult | null> => {
+  const checkForUpdates = async (promptIfAvailable = false): Promise<UpdateCheckResult | null> => {
     try {
       const res = await fetch('/api/system/check-updates');
       if (res.ok) {
         const data: UpdateCheckResult = await res.json();
         setUpdateInfo(data);
+        if (promptIfAvailable && data?.app?.hasUpdate && data?.app?.latestVersion) {
+          let dismissed = '';
+          try {
+            dismissed = localStorage.getItem('relaydesk_dismissed_update_v1') || '';
+          } catch {}
+          if (dismissed !== data.app.latestVersion) {
+            setShowUpdatePrompt(true);
+          }
+        }
         return data;
       }
     } catch {}
@@ -230,7 +241,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void refreshEnvCheck(true);
-    void checkForUpdates();
+    void checkForUpdates(true);
   }, []);
 
   const formatMessageTime = (ts?: number) => {
@@ -436,54 +447,81 @@ export const App: React.FC = () => {
   return (
     <div className="w-screen h-screen overflow-hidden bg-navy-950">
       <div className="w-full h-full flex flex-col bg-navy-950 text-slate-100 overflow-hidden">
-        {/* 顶部：WhatsApp 聚焦状态栏 + 视觉护眼调节 + 模型/设置中心 + 启动/停止 */}
-        <header className="min-h-[60px] py-2 bg-navy-900 border-b border-slate-800 px-4 flex items-center justify-between gap-2.5 shrink-0 whitespace-nowrap overflow-x-auto">
-          <div className="flex items-center gap-3">
+        {/* 顶部：三区呼吸感分层状态栏（小窗口自动紧凑，绝不挤压截断） */}
+        <header className="min-h-[60px] py-2 bg-navy-900 border-b border-slate-800 px-4 flex items-center justify-between gap-3 shrink-0 whitespace-nowrap">
+          {/* 左区：极简品牌标识 + 融合式实时连接脉搏（去冗长副标题与冗余外框） */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <img
               src="/icon.png"
               alt="RelayDesk Logo"
-              className="w-9 h-9 rounded-xl shadow-lg shadow-mint-400/20 object-cover"
+              className="w-9 h-9 rounded-xl shadow-md shadow-mint-400/20 object-cover shrink-0"
             />
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="leading-tight">
+              <div className="flex items-baseline gap-1.5">
                 <span className="font-extrabold text-base tracking-tight text-white">
                   RelayDesk
                 </span>
-                <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-mint-400 font-mono border border-slate-700">
+                <span className="text-[11px] font-mono text-slate-400">
                   v{envInfo?.appVersion || '0.9.2'}
                 </span>
+              </div>
+              <div
+                className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5"
+                title={
+                  wsConnected
+                    ? `中枢网关就绪 · 已连接 ${stats.rawPluginSockets} 个浏览器插件 · ${stats.waCount} 个 WhatsApp 在线账号`
+                    : '本地后台服务未连接，请检查 RelayDesk 运行状态'
+                }
+              >
                 <span
-                  className={`text-[11px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1 ${
-                    wsConnected
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                  className={`inline-flex items-center gap-1 font-semibold ${
+                    wsConnected ? 'text-emerald-400' : 'text-rose-400'
                   }`}
                 >
                   {wsConnected ? (
-                    <>
-                      <Wifi className="w-3 h-3" /> 中枢网关就绪
-                    </>
+                    <Wifi className="w-3 h-3 shrink-0" />
                   ) : (
-                    <>
-                      <WifiOff className="w-3 h-3" /> 后台未连接
-                    </>
+                    <WifiOff className="w-3 h-3 shrink-0" />
                   )}
+                  <span>{wsConnected ? '网关就绪' : '未连接'}</span>
                 </span>
-              </div>
-              <div className="text-[11px] text-slate-400">
-                WhatsApp 本地隐私 AI 多开客户管理与自动接待中心
+                <span className="text-slate-600">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>浏览器</span>
+                  <strong
+                    className={
+                      stats.rawPluginSockets > 0
+                        ? 'text-mint-400'
+                        : 'text-slate-400'
+                    }
+                  >
+                    {stats.rawPluginSockets}
+                  </strong>
+                </span>
+                <span className="text-slate-600">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>WA</span>
+                  <strong
+                    className={
+                      stats.waCount > 0 ? 'text-emerald-300' : 'text-slate-400'
+                    }
+                  >
+                    {stats.waCount}
+                  </strong>
+                </span>
               </div>
             </div>
           </div>
 
-          {/* 中部状态胶囊（左：本机兜底与更新中心；右：云端模型网关，职责清晰不重复） */}
-          <div className="flex items-center gap-2">
+          {/* 中区：统一分段式配置工具栏（本机引擎 / 算力中心 / 表格同步三合一，减少边框视觉噪音） */}
+          <div className="inline-flex items-center p-1 rounded-2xl bg-navy-950 border border-slate-800 shadow-inner min-w-0">
             <button
+              type="button"
               onClick={() => {
                 void refreshEnvCheck(false);
                 setShowModelHub(true);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 hover:border-mint-400/60 transition text-xs max-w-[220px]"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-slate-800/80 transition text-xs min-w-0"
               title="检测电脑配置、安装/切换本地兜底模型、热更新与恢复初始设置"
             >
               <span
@@ -494,115 +532,104 @@ export const App: React.FC = () => {
                 }`}
               />
               <Cpu className="w-3.5 h-3.5 text-mint-400 shrink-0" />
-              <strong className="text-white truncate">
+              <span className="font-semibold text-white truncate max-w-[105px] xl:max-w-[155px]">
                 {envInfo?.activeInstalled
-                  ? `本机: ${activeModel.name.split(' ')[0]}`
-                  : '本机兜底未装'}
-              </strong>
+                  ? activeModel.name.split(' ')[0]
+                  : '本机未装'}
+              </span>
               {(updateInfo?.app?.hasUpdate || updateInfo?.ollama?.hasUpdate) && (
-                <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
-                  有新版
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
+                  新版
                 </span>
               )}
             </button>
 
+            <span className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
+
             <button
+              type="button"
               onClick={() => setShowAiGatewayModal(true)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition text-xs ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition text-xs shrink-0 ${
                 envInfo?.needsSetup
-                  ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/25'
-                  : envInfo?.gatewaySummary?.listening
-                  ? 'bg-sky-500/10 border-sky-400/40 text-sky-200 hover:border-mint-400/70'
-                  : 'bg-navy-950 border-slate-800 text-slate-300 hover:border-mint-400/60 hover:text-white'
+                  ? 'bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : 'text-slate-200 hover:bg-slate-800/80'
               }`}
               title="管理多平台免费 AI 算力账号与本地 OpenAI 标准接口共享"
             >
               <Network className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               <span className="font-semibold">
-                {(envInfo?.gatewaySummary?.cloudReadyChannels || 0) > 0
-                  ? `算力中心 (${envInfo?.gatewaySummary?.cloudReadyChannels})`
-                  : '算力中心'}
+                <span className="hidden xl:inline">算力中心</span>
+                <span className="xl:hidden">算力</span>
               </span>
-              {envInfo?.needsSetup ? (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-navy-950 font-bold text-[10px] animate-pulse shrink-0">
-                  添加 Key
+              {(envInfo?.gatewaySummary?.cloudReadyChannels || 0) > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-mono text-[11px] font-bold">
+                  {envInfo?.gatewaySummary?.cloudReadyChannels}
                 </span>
-              ) : (
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    envInfo?.gatewaySummary?.listening
-                      ? 'bg-emerald-400 animate-pulse'
-                      : 'bg-slate-600'
-                  }`}
-                />
+              )}
+              {envInfo?.needsSetup && (
+                <span className="px-1.5 py-0.5 rounded-md bg-emerald-400 text-navy-950 font-bold text-[10px] animate-pulse">
+                  配Key
+                </span>
               )}
             </button>
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
+            <span className="w-px h-4 bg-slate-800 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={() => setShowGoogleSheetsModal(true)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition text-xs shrink-0 ${
+                googleSheetsSync.enabled && googleSheetsSync.authorized
+                  ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+              title="配置 Google 表格实时进度同步（默认关闭，可按需导入授权文件启用）"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-semibold">
+                <span className="hidden xl:inline">表格同步</span>
+                <span className="xl:hidden">表格</span>
+              </span>
               <span
-                className={`w-2 h-2 rounded-full ${
-                  stats.rawPluginSockets > 0
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  googleSheetsSync.enabled && googleSheetsSync.authorized
                     ? 'bg-emerald-400 animate-pulse'
                     : 'bg-slate-600'
                 }`}
               />
-              <span className="text-slate-300">浏览器</span>
-              <strong
-                className={
-                  stats.rawPluginSockets > 0 ? 'text-mint-400' : 'text-slate-400'
-                }
-              >
-                {stats.rawPluginSockets}
-              </strong>
-            </div>
-
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-navy-950 border border-slate-800 text-xs">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  stats.waCount > 0 ? 'bg-emerald-400' : 'bg-slate-600'
-                }`}
-              />
-              <span className="text-slate-300">WA在线</span>
-              <strong
-                className={
-                  stats.waCount > 0 ? 'text-emerald-300' : 'text-slate-500'
-                }
-              >
-                {stats.waCount}
-              </strong>
-            </div>
+            </button>
           </div>
 
-          {/* 右侧：明暗主题 + 字号大小 + Google 表格同步 + 启动 AI 接待 + 错峰扫描未回复客户 */}
-          <div className="flex items-center gap-2">
-            <div className="inline-flex items-center rounded-xl bg-navy-950 border border-slate-700 p-0.5 shrink-0">
+          {/* 右区：护眼快捷调节 + 次要动作 + 唯一主操作按钮（去重复图标） */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-xl bg-navy-950 border border-slate-800 p-0.5 shrink-0">
               <button
                 type="button"
                 onClick={handleToggleTheme}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 transition"
                 title="一键切换「高对比夜间」与「清晰日间护眼」主题（本机自动记忆）"
               >
                 {themeMode === 'dark' ? (
                   <>
                     <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    <span>日间</span>
+                    <span className="hidden 2xl:inline">日间</span>
                   </>
                 ) : (
                   <>
                     <Moon className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>夜间</span>
+                    <span className="hidden 2xl:inline">夜间</span>
                   </>
                 )}
               </button>
-              <span className="w-px h-4 bg-slate-700 mx-0.5" />
+              <span className="w-px h-3.5 bg-slate-800 mx-0.5" />
               <button
                 type="button"
                 onClick={handleCycleFontScale}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 transition"
                 title="点击循环切换字号：标准 → 舒适大字 → 特大护眼（本机自动记忆）"
               >
-                <span className="font-mono text-mint-400">Aa</span>
-                <span>
+                <span className="font-mono font-bold text-mint-400">Aa</span>
+                <span className="hidden 2xl:inline">
                   {fontScale === 'normal'
                     ? '标准'
                     : fontScale === 'large'
@@ -613,62 +640,57 @@ export const App: React.FC = () => {
             </div>
 
             <button
-              onClick={() => setShowGoogleSheetsModal(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition ${
-                googleSheetsSync.enabled && googleSheetsSync.authorized
-                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-navy-950 border-slate-700 text-slate-300 hover:border-mint-400/50 hover:text-white'
-              }`}
-              title="配置 Google 表格实时进度同步（默认关闭，可按需导入授权文件启用）"
+              type="button"
+              onClick={handleScanUnreplied}
+              disabled={isScanning || scanActive}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-navy-950 border border-slate-700 text-slate-200 hover:border-mint-400/60 hover:text-mint-300 transition disabled:opacity-60 shrink-0"
+              title="错峰深度扫描所有在线 WhatsApp 浏览器中的未回复客户"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>表格同步</span>
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  googleSheetsSync.enabled && googleSheetsSync.authorized
-                    ? 'bg-emerald-400 animate-pulse'
-                    : 'bg-slate-600'
-                }`}
-              />
+              {isScanning || scanActive ? (
+                <RefreshCw className="w-3.5 h-3.5 text-mint-400 animate-spin shrink-0" />
+              ) : (
+                <Search className="w-3.5 h-3.5 text-mint-400 shrink-0" />
+              )}
+              {scanActive && stats.scanProgress ? (
+                <span>
+                  扫描 {stats.scanProgress.completedBrowsers}/
+                  {stats.scanProgress.totalBrowsers}
+                </span>
+              ) : isScanning ? (
+                <span>调度中...</span>
+              ) : (
+                <>
+                  <span className="hidden xl:inline">扫描未回复</span>
+                  <span className="xl:hidden">扫描</span>
+                </>
+              )}
             </button>
 
             <button
+              type="button"
               onClick={handleToggleSystemRunning}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition shadow-lg ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-md shrink-0 ${
                 systemRunning
                   ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-rose-500/20'
                   : 'bg-gradient-to-r from-emerald-400 to-mint-400 text-navy-950 hover:opacity-95 shadow-mint-400/20'
               }`}
+              title={
+                systemRunning
+                  ? 'AI 自动接待运行中，点击立即停止'
+                  : '启动多账号 WhatsApp AI 自动接待'
+              }
             >
               {systemRunning ? (
                 <>
-                  <Square className="w-3.5 h-3.5 fill-white" />
-                  ⏹ 运行中 (点击停止)
+                  <Square className="w-3.5 h-3.5 fill-white shrink-0" />
+                  <span>停止接待</span>
                 </>
               ) : (
                 <>
-                  <Play className="w-3.5 h-3.5 fill-navy-950" />
-                  ▶ 启动 AI 自动接待
+                  <Play className="w-3.5 h-3.5 fill-navy-950 shrink-0" />
+                  <span>启动 AI 接待</span>
                 </>
               )}
-            </button>
-
-            <button
-              onClick={handleScanUnreplied}
-              disabled={isScanning || scanActive}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-mint-400/15 border border-mint-400/50 text-mint-400 hover:bg-mint-400 hover:text-navy-950 transition shadow-md disabled:opacity-70"
-              title="错峰深度扫描所有在线 WhatsApp 浏览器中的未回复客户"
-            >
-              {isScanning || scanActive ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Search className="w-3.5 h-3.5" />
-              )}
-              {scanActive && stats.scanProgress
-                ? `扫描中 (${stats.scanProgress.completedBrowsers}/${stats.scanProgress.totalBrowsers})`
-                : isScanning
-                ? '正在调度扫描...'
-                : '🔍 扫描未回复客户'}
             </button>
           </div>
         </header>
@@ -1222,6 +1244,99 @@ export const App: React.FC = () => {
           </aside>
         </div>
 
+        {/* 弹窗 0：开机自动发现新版本提醒 */}
+        {showUpdatePrompt && updateInfo?.app?.hasUpdate && !showModelHub && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-navy-900 border border-mint-400/50 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 bg-navy-950/80 border-b border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-mint-400/15 border border-mint-400/40 flex items-center justify-center text-base">
+                    🚀
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      发现 RelayDesk 新版本 v{updateInfo.app.latestVersion}
+                    </h3>
+                    <div className="text-xs text-slate-400">
+                      当前 v{updateInfo.app.currentVersion} → 最新 v{updateInfo.app.latestVersion}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowUpdatePrompt(false)}
+                  className="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-slate-800 transition"
+                  title="关闭"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3.5 text-xs">
+                <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-medium">
+                  ✅ 支持原地一键热更新：100% 保留聊天记录、客户档案、话术规则与所有 AI Key
+                </div>
+
+                {(() => {
+                  const notes = (updateInfo.app.releaseNotes || '')
+                    .split(/\r?\n/)
+                    .map((line) => line.replace(/^[-*#>\s]+/, '').replace(/\*\*/g, '').trim())
+                    .filter((line) => line && !line.startsWith('|') && !line.startsWith('http') && line.length <= 120)
+                    .slice(0, 5);
+                  return (
+                    <div className="bg-navy-950 border border-slate-800 rounded-xl p-3 space-y-1.5 text-slate-200 max-h-40 overflow-y-auto">
+                      <div className="text-slate-400 font-semibold">本次更新说明：</div>
+                      {notes.length > 0 ? (
+                        <ul className="space-y-1 list-disc list-inside leading-relaxed">
+                          {notes.map((n, idx) => (
+                            <li key={idx}>{n}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="leading-relaxed text-slate-300">
+                          包含最新功能优化与稳定性升级，建议立即更新以获得最佳体验。
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUpdatePrompt(false);
+                      setAutoStartAppUpdate(true);
+                      void refreshEnvCheck(false);
+                      setShowModelHub(true);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-mint-400 text-navy-950 font-bold text-sm hover:opacity-95 transition"
+                  >
+                    🚀 立即一键热更新
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        if (updateInfo?.app?.latestVersion) {
+                          localStorage.setItem(
+                            'relaydesk_dismissed_update_v1',
+                            updateInfo.app.latestVersion
+                          );
+                        }
+                      } catch {}
+                      setShowUpdatePrompt(false);
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition"
+                  >
+                    本版本稍后提醒
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* 弹窗 1：单账号独立规则配置窗口 */}
         {editingRuleRouteKey && accountRules[editingRuleRouteKey] && (
           <AccountRuleModal
@@ -1255,7 +1370,9 @@ export const App: React.FC = () => {
             envInfo={envInfo}
             updateInfo={updateInfo}
             onRefreshEnv={() => refreshEnvCheck(false)}
-            onCheckUpdates={checkForUpdates}
+            onCheckUpdates={() => checkForUpdates(false)}
+            autoStartAppUpdate={autoStartAppUpdate}
+            onAutoStartConsumed={() => setAutoStartAppUpdate(false)}
             onFactoryReset={(mode) => {
               sendAction('FACTORY_RESET', { mode });
               setSelectedThreadId('');
@@ -1264,7 +1381,10 @@ export const App: React.FC = () => {
               setShowModelHub(false);
               setShowAiGatewayModal(true);
             }}
-            onClose={() => setShowModelHub(false)}
+            onClose={() => {
+              setAutoStartAppUpdate(false);
+              setShowModelHub(false);
+            }}
           />
         )}
 

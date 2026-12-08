@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -167,12 +168,319 @@ namespace RelayDeskLauncher {
 
     [STAThread]
     static int Main(string[] cliArgs) {
-      if (cliArgs != null && cliArgs.Length >= 1 &&
-          (cliArgs[0] == "--dpapi-protect" || cliArgs[0] == "--dpapi-unprotect" || cliArgs[0] == "--gpu-info")) {
-        return RunHelperMode(cliArgs[0]);
+      if (cliArgs != null && cliArgs.Length >= 1) {
+        if (cliArgs[0] == "--dpapi-protect" || cliArgs[0] == "--dpapi-unprotect" || cliArgs[0] == "--gpu-info") {
+          return RunHelperMode(cliArgs[0]);
+        }
+        if (cliArgs[0] == "--apply-update") {
+          return RunApplyUpdate(cliArgs);
+        }
       }
       RunMain();
       return 0;
+    }
+
+    // ==================== 原生零黑框热更新执行器（替代 powershell.exe detached 模式） ====================
+    static int RunApplyUpdate(string[] cliArgs) {
+      string logDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "RelayDesk"
+      );
+      string updLog = Path.Combine(logDir, "hot-update.log");
+      Action<string> writeLog = (msg) => {
+        try {
+          Directory.CreateDirectory(logDir);
+          File.AppendAllText(
+            updLog,
+            "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] " + msg + Environment.NewLine,
+            new UTF8Encoding(false)
+          );
+        } catch {}
+      };
+
+      string stageDir = null;
+      string zipPath = "";
+      bool silentMode = false;
+      try {
+        try {
+          Directory.CreateDirectory(logDir);
+          File.WriteAllText(updLog, "", new UTF8Encoding(false));
+        } catch {}
+
+        if (cliArgs.Length < 4) {
+          writeLog("ERROR: insufficient arguments count=" + cliArgs.Length);
+          return 2;
+        }
+        zipPath = Path.GetFullPath(cliArgs[1]);
+        string appDir = Path.GetFullPath(cliArgs[2]).TrimEnd('\\', '/');
+        string targetExe = Path.GetFullPath(cliArgs[3]);
+        int nodePid = 0;
+        if (cliArgs.Length >= 5) int.TryParse(cliArgs[4], out nodePid);
+
+        string shutdownEvtName = SHUTDOWN_EVENT_NAME;
+        bool killWebViewProfile = true;
+        for (int i = 5; i < cliArgs.Length; i++) {
+          if (cliArgs[i].StartsWith("--shutdown-event=", StringComparison.Ordinal)) {
+            shutdownEvtName = cliArgs[i].Substring("--shutdown-event=".Length);
+            killWebViewProfile = false;
+          } else if (cliArgs[i] == "--silent") {
+            silentMode = true;
+          }
+        }
+
+        int myPid = Process.GetCurrentProcess().Id;
+        writeLog("START pid=" + myPid + " zip=" + zipPath + " appDir=" + appDir + " targetExe=" + targetExe + " nodePid=" + nodePid);
+
+        if (!File.Exists(zipPath)) {
+          throw new FileNotFoundException("更新包文件不存在：" + zipPath);
+        }
+
+        // 1. 等待后端完成最后一次 HTTP 响应，然后发送优雅退出事件给旧版 RelayDesk.exe
+        Thread.Sleep(500);
+        try {
+          using (EventWaitHandle evt = EventWaitHandle.OpenExisting(shutdownEvtName)) {
+            evt.Set();
+            writeLog("Signaled shutdown event: " + shutdownEvtName);
+          }
+        } catch (Exception evEx) {
+          writeLog("Shutdown event not open (already closed or standalone): " + evEx.Message);
+        }
+
+        // 2. 等待旧进程优雅退出（最长 4.5 秒），超时则按目录精确强杀（绝不误杀其他软件或自身）
+        string appDirPrefix = appDir + "\\";
+        DateTime waitDeadline = DateTime.UtcNow.AddMilliseconds(4500);
+        while (DateTime.UtcNow < waitDeadline) {
+          if (!HasLockedAppProcesses(appDirPrefix, targetExe, nodePid, myPid)) {
+            writeLog("All old app processes exited gracefully.");
+            break;
+          }
+          Thread.Sleep(250);
+        }
+
+        if (HasLockedAppProcesses(appDirPrefix, targetExe, nodePid, myPid)) {
+          writeLog("Force-stopping remaining app processes in " + appDir);
+          ForceKillAppProcesses(appDirPrefix, targetExe, nodePid, myPid, killWebViewProfile, writeLog);
+          Thread.Sleep(1200);
+        } else {
+          // 额外等待 Windows 内核释放 exe / dll 文件句柄
+          Thread.Sleep(400);
+        }
+
+        // 3. 安全预检并解压到独立临时中转目录（防 Zip Slip 越界）
+        stageDir = Path.Combine(Path.GetTempPath(), "RelayDesk-Stage-" + DateTime.UtcNow.Ticks);
+        Directory.CreateDirectory(stageDir);
+        string stageRootPrefix = Path.GetFullPath(stageDir).TrimEnd('\\', '/') + "\\";
+        int extractedCount = 0;
+
+        using (ZipArchive archive = ZipFile.OpenRead(zipPath)) {
+          foreach (ZipArchiveEntry entry in archive.Entries) {
+            if (string.IsNullOrEmpty(entry.Name)) continue;
+            string rel = entry.FullName.Replace('/', '\\');
+            if (rel.StartsWith("\\") ||
+                Regex.IsMatch(rel, @"^[A-Za-z]:") ||
+                Regex.IsMatch(rel, @"(^|\\)\.\.(\\|$)")) {
+              throw new InvalidOperationException("安全拦截：更新包内存在非法路径 " + entry.FullName);
+            }
+            string destFile = Path.GetFullPath(Path.Combine(stageDir, rel));
+            if (!destFile.StartsWith(stageRootPrefix, StringComparison.OrdinalIgnoreCase)) {
+              throw new InvalidOperationException("安全拦截：更新包路径越界 " + entry.FullName);
+            }
+            string destParent = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrEmpty(destParent)) Directory.CreateDirectory(destParent);
+            entry.ExtractToFile(destFile, true);
+            extractedCount++;
+          }
+        }
+        writeLog("Extracted " + extractedCount + " files to staging dir.");
+
+        // 4. 智能映射覆盖目录（兼容用户自定义重命名文件夹，且 100% 保留所有本地数据与 Key）
+        string stagedAppSub = Path.Combine(stageDir, "1-主软件工作台");
+        string stagedExtSub = Path.Combine(stageDir, "2-浏览器插件");
+        string stagedReadme = Path.Combine(stageDir, "使用说明.txt");
+        DirectoryInfo parentInfo = Directory.GetParent(appDir);
+        string parentDir = parentInfo != null ? parentInfo.FullName : null;
+
+        int copiedCount = 0;
+        if (Directory.Exists(stagedAppSub)) {
+          copiedCount += CopyDirectoryWithRetry(stagedAppSub, appDir, writeLog);
+          if (Directory.Exists(stagedExtSub) && !string.IsNullOrEmpty(parentDir)) {
+            copiedCount += CopyDirectoryWithRetry(stagedExtSub, Path.Combine(parentDir, "2-浏览器插件"), writeLog);
+          }
+          if (File.Exists(stagedReadme) && !string.IsNullOrEmpty(parentDir)) {
+            try {
+              CopyFileWithRetry(stagedReadme, Path.Combine(parentDir, "使用说明.txt"), writeLog);
+              copiedCount++;
+            } catch {}
+          }
+        } else {
+          copiedCount += CopyDirectoryWithRetry(stageDir, appDir, writeLog);
+        }
+        writeLog("Copied " + copiedCount + " updated files into target directory.");
+
+        // 5. 清理中转目录和临时更新包
+        try { Directory.Delete(stageDir, true); } catch {}
+        try { File.Delete(zipPath); } catch {}
+
+        // 6. 自动启动全新版 RelayDesk.exe
+        Thread.Sleep(400);
+        if (File.Exists(targetExe)) {
+          writeLog("Launching updated executable: " + targetExe);
+          Process.Start(new ProcessStartInfo {
+            FileName = targetExe,
+            WorkingDirectory = appDir,
+            UseShellExecute = true
+          });
+        } else {
+          writeLog("WARNING: targetExe not found after update: " + targetExe);
+        }
+        writeLog("HOT_UPDATE_SUCCESS");
+        return 0;
+      } catch (Exception ex) {
+        writeLog("HOT_UPDATE_FAILED: " + ex.ToString());
+        try { if (!string.IsNullOrEmpty(stageDir) && Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch {}
+        if (!silentMode) {
+          try {
+            MessageBox.Show(
+              "RelayDesk 自动热更新未能完成：" + ex.Message +
+              "\n\n请先完全退出旧版软件，然后重新点击更新或使用新版安装包覆盖解压（所有数据与 AI Key 不会丢失）。" +
+              "\n详细日志：" + updLog,
+              "RelayDesk 热更新提示",
+              MessageBoxButtons.OK,
+              MessageBoxIcon.Warning
+            );
+          } catch {}
+        }
+        return 1;
+      }
+    }
+
+    static bool HasLockedAppProcesses(string appDirPrefix, string targetExe, int nodePid, int myPid) {
+      if (nodePid > 0 && nodePid != myPid) {
+        try {
+          using (Process p = Process.GetProcessById(nodePid)) {
+            if (!p.HasExited) return true;
+          }
+        } catch {}
+      }
+      try {
+        using (System.Management.ManagementObjectSearcher searcher =
+          new System.Management.ManagementObjectSearcher("SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = 'RelayDesk.exe' OR Name = 'node.exe'")) {
+          foreach (System.Management.ManagementBaseObject obj in searcher.Get()) {
+            int pid = 0;
+            try { pid = Convert.ToInt32(obj["ProcessId"]); } catch { continue; }
+            if (pid == myPid) continue;
+            string exePath = Convert.ToString(obj["ExecutablePath"]) ?? "";
+            if (string.IsNullOrEmpty(exePath)) continue;
+            if (exePath.Equals(targetExe, StringComparison.OrdinalIgnoreCase) ||
+                exePath.StartsWith(appDirPrefix, StringComparison.OrdinalIgnoreCase)) {
+              return true;
+            }
+          }
+        }
+      } catch {}
+      return false;
+    }
+
+    static void ForceKillAppProcesses(string appDirPrefix, string targetExe, int nodePid, int myPid, bool killWebViewProfile, Action<string> writeLog) {
+      if (nodePid > 0 && nodePid != myPid) {
+        try {
+          using (Process p = Process.GetProcessById(nodePid)) {
+            if (!p.HasExited) {
+              p.Kill();
+              writeLog("Force-killed nodePid=" + nodePid);
+            }
+          }
+        } catch {}
+      }
+      try {
+        using (System.Management.ManagementObjectSearcher searcher =
+          new System.Management.ManagementObjectSearcher("SELECT ProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = 'RelayDesk.exe' OR Name = 'node.exe' OR Name = 'msedgewebview2.exe'")) {
+          foreach (System.Management.ManagementBaseObject obj in searcher.Get()) {
+            int pid = 0;
+            try { pid = Convert.ToInt32(obj["ProcessId"]); } catch { continue; }
+            if (pid == myPid) continue;
+            string name = Convert.ToString(obj["Name"]) ?? "";
+            string exePath = Convert.ToString(obj["ExecutablePath"]) ?? "";
+            string cmdLine = Convert.ToString(obj["CommandLine"]) ?? "";
+            bool match = false;
+            if (name.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase)) {
+              if (killWebViewProfile && cmdLine.IndexOf("RelayDesk\\WebView2Profile", StringComparison.OrdinalIgnoreCase) >= 0) {
+                match = true;
+              }
+            } else if (!string.IsNullOrEmpty(exePath) &&
+                       (exePath.Equals(targetExe, StringComparison.OrdinalIgnoreCase) ||
+                        exePath.StartsWith(appDirPrefix, StringComparison.OrdinalIgnoreCase))) {
+              match = true;
+            }
+            if (match) {
+              try {
+                using (Process p = Process.GetProcessById(pid)) {
+                  if (!p.HasExited) {
+                    p.Kill();
+                    writeLog("Force-killed " + name + " pid=" + pid);
+                  }
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch (Exception ex) {
+        writeLog("WMI process scan warning: " + ex.Message);
+      }
+    }
+
+    static int CopyDirectoryWithRetry(string sourceDir, string destDir, Action<string> writeLog) {
+      int count = 0;
+      Directory.CreateDirectory(destDir);
+      foreach (string file in Directory.GetFiles(sourceDir)) {
+        string dst = Path.Combine(destDir, Path.GetFileName(file));
+        CopyFileWithRetry(file, dst, writeLog);
+        count++;
+      }
+      foreach (string sub in Directory.GetDirectories(sourceDir)) {
+        string dstSub = Path.Combine(destDir, Path.GetFileName(sub));
+        count += CopyDirectoryWithRetry(sub, dstSub, writeLog);
+      }
+      return count;
+    }
+
+    static void CopyFileWithRetry(string src, string dst, Action<string> writeLog) {
+      Exception lastErr = null;
+      for (int attempt = 1; attempt <= 20; attempt++) {
+        try {
+          if (File.Exists(dst)) {
+            try {
+              FileAttributes attrs = File.GetAttributes(dst);
+              if ((attrs & FileAttributes.ReadOnly) != 0) {
+                File.SetAttributes(dst, attrs & ~FileAttributes.ReadOnly);
+              }
+            } catch {}
+          }
+          File.Copy(src, dst, true);
+          return;
+        } catch (Exception ex) {
+          lastErr = ex;
+          if (attempt == 1 || attempt % 5 == 0) {
+            writeLog("Retry " + attempt + "/20 copying " + Path.GetFileName(dst) + ": " + ex.Message);
+          }
+          Thread.Sleep(400);
+        }
+      }
+      throw new IOException("文件被占用无法覆盖：" + dst + "（" + (lastErr != null ? lastErr.Message : "unknown") + "）", lastErr);
+    }
+
+    static void CleanupTempUpdaters() {
+      try {
+        string tmpDir = Path.GetTempPath();
+        DateTime cutoff = DateTime.UtcNow.AddMinutes(-5);
+        foreach (string f in Directory.GetFiles(tmpDir, "RelayDesk-Updater-*.exe")) {
+          try {
+            if (File.GetLastWriteTimeUtc(f) < cutoff) {
+              File.Delete(f);
+            }
+          } catch {}
+        }
+      } catch {}
     }
 
     static void RunMain() {
@@ -195,6 +503,7 @@ namespace RelayDeskLauncher {
       Application.SetCompatibleTextRenderingDefault(false);
 
       CleanupLegacyLauncherProcesses();
+      CleanupTempUpdaters();
 
       baseDir = AppDomain.CurrentDomain.BaseDirectory;
       logPath = Path.Combine(baseDir, "relaydesk-backend.log");

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Cpu,
@@ -104,6 +104,8 @@ interface Props {
   onCheckUpdates: () => Promise<UpdateCheckResult | null>;
   onFactoryReset?: (mode: 'keep_rules' | 'full_wipe') => void;
   onOpenGateway?: () => void;
+  autoStartAppUpdate?: boolean;
+  onAutoStartConsumed?: () => void;
   onClose: () => void;
 }
 
@@ -161,6 +163,8 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   onCheckUpdates,
   onFactoryReset,
   onOpenGateway,
+  autoStartAppUpdate,
+  onAutoStartConsumed,
   onClose,
 }) => {
   const [setupState, setSetupState] = useState<SetupTaskState>(
@@ -180,6 +184,10 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [resetMode, setResetMode] = useState<'keep_rules' | 'full_wipe'>('keep_rules');
   const [confirmingReset, setConfirmingReset] = useState<boolean>(false);
+  const [installStallNotice, setInstallStallNotice] = useState<boolean>(false);
+  const installingSinceRef = useRef<number>(0);
+  const autoStartTriggeredRef = useRef<boolean>(false);
+  const progressBoxRef = useRef<HTMLDivElement | null>(null);
 
   const sortedCatalog = useMemo(() => {
     const raw =
@@ -222,7 +230,22 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
   const isSelectedLocked = selectedEntry?.status === 'locked';
 
   useEffect(() => {
+    if (setupState.status === 'installing_app') {
+      if (!installingSinceRef.current) installingSinceRef.current = Date.now();
+    } else {
+      installingSinceRef.current = 0;
+      setInstallStallNotice(false);
+    }
+  }, [setupState.status]);
+
+  useEffect(() => {
     const timer = setInterval(async () => {
+      if (
+        installingSinceRef.current > 0 &&
+        Date.now() - installingSinceRef.current > 20000
+      ) {
+        setInstallStallNotice(true);
+      }
       try {
         const res = await fetch('/api/system/setup-status');
         if (res.ok) {
@@ -312,6 +335,8 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
 
   const handleSelfUpdateApp = async () => {
     setActionMsg('');
+    setInstallStallNotice(false);
+    installingSinceRef.current = 0;
     const res = await fetch('/api/system/self-update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -321,9 +346,26 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
       const r = await res.json();
       if (r && r.started === false) {
         setActionMsg(`⚠️ ${r.reason || '无法启动自动更新'}`);
+      } else {
+        setTimeout(() => {
+          progressBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
       }
     }
   };
+
+  useEffect(() => {
+    if (
+      autoStartAppUpdate &&
+      !autoStartTriggeredRef.current &&
+      updateInfo?.app?.hasUpdate &&
+      !isBusy
+    ) {
+      autoStartTriggeredRef.current = true;
+      onAutoStartConsumed?.();
+      void handleSelfUpdateApp();
+    }
+  }, [autoStartAppUpdate, updateInfo?.app?.hasUpdate, isBusy]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -508,7 +550,10 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
 
             {/* 进度条区域 */}
             {(setupState.status !== 'idle' || isBusy) && (
-              <div className="bg-navy-900 border border-slate-700 rounded-xl p-3 space-y-2">
+              <div
+                ref={progressBoxRef}
+                className="bg-navy-900 border border-slate-700 rounded-xl p-3 space-y-2"
+              >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-mint-300">
                     {setupState.stepLabel || '处理中...'}
@@ -530,6 +575,29 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                     setupState.detail
                   )}
                 </div>
+                {installStallNotice && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200 space-y-1.5">
+                    <div>
+                      ⚠️ 已等待超过 20 秒窗口仍未自动重启，可能被杀毒软件拦截或目录无写入权限。请先退出右下角托盘图标后重新启动，或直接下载官方安装包覆盖解压（本地数据与 AI Key 100% 保留）。
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-amber-300/90">
+                      <span className="truncate font-mono">
+                        日志：%LOCALAPPDATA%\RelayDesk\hot-update.log
+                      </span>
+                      <a
+                        href={
+                          updateInfo?.app?.downloadUrl ||
+                          'https://github.com/100142armin-lgtm/RelayDesk/releases/latest'
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1 rounded bg-amber-400 text-navy-950 font-bold shrink-0 hover:opacity-95"
+                      >
+                        打开官方下载页
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
