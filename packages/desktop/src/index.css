@@ -198,6 +198,7 @@ html[data-theme="light"] .text-navy-950 {
 /* 日间语义强调色（全部加深至高对比度 WCAG AAA 级） */
 html[data-theme="light"] .text-mint-400,
 html[data-theme="light"] .text-mint-300,
+html[data-theme="light"] .text-mint-200,
 html[data-theme="light"] .text-mint-400\/95,
 html[data-theme="light"] .text-mint-400\/80,
 html[data-theme="light"] .text-emerald-200,
@@ -207,6 +208,7 @@ html[data-theme="light"] .text-emerald-400 {
   color: #047857 !important;
 }
 
+html[data-theme="light"] .text-amber-100,
 html[data-theme="light"] .text-amber-200,
 html[data-theme="light"] .text-amber-200\/95,
 html[data-theme="light"] .text-amber-300,
@@ -275,8 +277,13 @@ html[data-theme="light"] .bg-amber-500\/10,
 html[data-theme="light"] .bg-amber-500\/15,
 html[data-theme="light"] .bg-amber-500\/20,
 html[data-theme="light"] .bg-amber-500\/25,
-html[data-theme="light"] .bg-amber-400\/20 {
+html[data-theme="light"] .bg-amber-400\/20,
+html[data-theme="light"] .bg-amber-400\/25 {
   background-color: #fffbeb !important;
+}
+
+html[data-theme="light"] .bg-white\/10 {
+  background-color: #e2e8f0 !important;
 }
 
 html[data-theme="light"] .bg-rose-500\/5,
@@ -329,28 +336,32 @@ html[data-theme="light"] .border-emerald-500\/40,
 html[data-theme="light"] .border-emerald-400\/40,
 html[data-theme="light"] .border-emerald-400\/45,
 html[data-theme="light"] .border-emerald-400\/50,
-html[data-theme="light"] .border-emerald-400\/60 {
-  border-color: #6ee7b7 !important;
+html[data-theme="light"] .border-emerald-400\/60,
+html[data-theme="light"] .border-emerald-400\/70 {
+  border-color: #34d399 !important;
 }
 
 html[data-theme="light"] .border-sky-400\/35,
 html[data-theme="light"] .border-sky-400\/40,
 html[data-theme="light"] .border-sky-400\/45,
 html[data-theme="light"] .border-sky-400\/60,
+html[data-theme="light"] .border-sky-400\/70,
 html[data-theme="light"] .border-sky-500\/30,
 html[data-theme="light"] .border-sky-500\/35,
 html[data-theme="light"] .border-sky-500\/40 {
-  border-color: #7dd3fc !important;
+  border-color: #38bdf8 !important;
 }
 
 html[data-theme="light"] .border-amber-400\/40,
+html[data-theme="light"] .border-amber-400\/45,
 html[data-theme="light"] .border-amber-400\/50,
 html[data-theme="light"] .border-amber-400\/60,
+html[data-theme="light"] .border-amber-400\/70,
 html[data-theme="light"] .border-amber-500\/25,
 html[data-theme="light"] .border-amber-500\/30,
 html[data-theme="light"] .border-amber-500\/35,
 html[data-theme="light"] .border-amber-500\/40 {
-  border-color: #fcd34d !important;
+  border-color: #f59e0b !important;
 }
 
 html[data-theme="light"] .border-rose-400\/40,

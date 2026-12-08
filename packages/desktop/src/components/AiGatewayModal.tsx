@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 
 export type AiRoutingMode = 'gateway_first';
+export type CostMode = 'free_only' | 'free_first' | 'paid_first';
 
 interface GatewayRuntime {
   listening: boolean;
@@ -50,6 +51,7 @@ interface GatewaySettings {
   requireApiKey: boolean;
   gatewayApiKey: string;
   aiRoutingMode: AiRoutingMode;
+  costMode?: CostMode;
   defaultProxy: string;
   requestTimeout: number;
   maxHistoryMessages: number;
@@ -88,13 +90,16 @@ interface ProviderBundle {
   prefixHint: string;
   baseUrl: string;
   useProxy: boolean;
+  defaultBillingTier?: 'free' | 'paid';
   models: { name: string; model: string; priority: number; daily_limit: number; rpm_limit: number }[];
+  paidModels?: { name: string; model: string; priority: number; daily_limit: number; rpm_limit: number }[];
 }
 
 interface GatewayChannel {
   id: string;
   group_id: string;
   provider_family: string;
+  billing_tier?: 'free' | 'paid';
   key_mismatch?: KeyMismatchInfo | null;
   name: string;
   provider: string;
@@ -133,6 +138,7 @@ interface AccountGroup {
   groupId: string;
   title: string;
   providerFamily: string;
+  billingTier?: 'free' | 'paid';
   apiKeyMasked: string;
   keyFingerprint: string;
   isLocal: boolean;
@@ -157,6 +163,9 @@ interface AmmoDashboard {
   cloudDailyRemaining: number;
   unlimitedCloudCount: number;
   totalCloudAccounts: number;
+  freeAccounts?: number;
+  paidAccounts?: number;
+  paidLockedByMode?: number;
   healthyAccounts: number;
   exhaustedOrCoolingAccounts: number;
   invalidAccounts: number;
@@ -276,14 +285,58 @@ const EMPTY_FORM: ChannelFormState = {
   cfAccountId: '',
 };
 
-function detectKeyProviderClient(apiKey: string): { family: string; name: string } | null {
+function parseVertexSaJsonClient(raw: string): { project_id: string; client_email: string } | null {
+  const s = String(raw || '').trim();
+  if (!s.startsWith('{') || !s.endsWith('}')) return null;
+  try {
+    const obj = JSON.parse(s);
+    if (
+      obj &&
+      obj.type === 'service_account' &&
+      typeof obj.project_id === 'string' &&
+      obj.project_id.trim().length >= 3 &&
+      typeof obj.client_email === 'string' &&
+      obj.client_email.includes('@') &&
+      typeof obj.private_key === 'string' &&
+      obj.private_key.includes('PRIVATE KEY')
+    ) {
+      return { project_id: obj.project_id.trim(), client_email: obj.client_email.trim() };
+    }
+  } catch {}
+  return null;
+}
+
+const INHERENTLY_PAID_FAMILIES_CLIENT = new Set(['openai', 'xai']);
+
+function detectKeyProviderClient(apiKey: string): {
+  family: string;
+  name: string;
+  defaultBillingTier?: 'free' | 'paid';
+  saInfo?: { project_id: string; client_email: string };
+} | null {
   const s = String(apiKey || '').trim();
   if (!s) return null;
-  if (/^AIza[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'google_ai_studio', name: 'Google AI Studio' };
-  if (/^nvapi-[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'nvidia_nim', name: 'NVIDIA NIM (英伟达)' };
-  if (/^sk-or-(?:v1-)?[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'openrouter', name: 'OpenRouter' };
-  if (/^gsk_[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'groq', name: 'Groq Cloud' };
-  if (/^(?:cfut_|cfat_)[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'cloudflare', name: 'Cloudflare Workers AI' };
+  const sa = parseVertexSaJsonClient(s);
+  if (sa) {
+    return {
+      family: 'google_vertex',
+      name: 'Google Cloud Vertex AI (服务账号 JSON)',
+      defaultBillingTier: 'paid',
+      saInfo: sa,
+    };
+  }
+  if (/^AQ\.[0-9A-Za-z._-]{16,}/.test(s)) {
+    return { family: 'google_ai_studio', name: 'Google AI Studio', defaultBillingTier: 'free' };
+  }
+  if (/^AIza[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'google_ai_studio', name: 'Google AI Studio', defaultBillingTier: 'free' };
+  if (/^nvapi-[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'nvidia_nim', name: 'NVIDIA NIM (英伟达)', defaultBillingTier: 'free' };
+  if (/^sk-or-(?:v1-)?[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'openrouter', name: 'OpenRouter', defaultBillingTier: 'free' };
+  if (/^gsk_[0-9A-Za-z_-]{12,}/.test(s)) return { family: 'groq', name: 'Groq Cloud', defaultBillingTier: 'free' };
+  if (/^(?:cfut_|cfat_)[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'cloudflare', name: 'Cloudflare Workers AI', defaultBillingTier: 'free' };
+  if (/^xai-[0-9A-Za-z_-]{16,}/.test(s)) return { family: 'xai', name: 'xAI Grok', defaultBillingTier: 'paid' };
+  if (/^sk-proj-[0-9A-Za-z_-]{16,}/.test(s) || (/^sk-[0-9A-Za-z_-]{24,}/.test(s) && !/^sk-(?:or|ant)-/.test(s))) {
+    return { family: 'openai', name: 'OpenAI 官方', defaultBillingTier: 'paid' };
+  }
   return null;
 }
 
@@ -294,7 +347,10 @@ function extractCfAccountIdClient(raw: string): string {
 
 function getFamilyFromBaseUrlClient(baseUrl: string): string {
   const u = String(baseUrl || '').toLowerCase();
+  if (u.includes('aiplatform.googleapis.com')) return 'google_vertex';
   if (u.includes('generativelanguage.googleapis.com')) return 'google_ai_studio';
+  if (u.includes('api.openai.com')) return 'openai';
+  if (u.includes('api.x.ai')) return 'xai';
   if (u.includes('integrate.api.nvidia.com')) return 'nvidia_nim';
   if (u.includes('openrouter.ai')) return 'openrouter';
   if (u.includes('api.groq.com')) return 'groq';
@@ -419,15 +475,24 @@ export const AiGatewayModal: React.FC<Props> = ({
   const [googleTag, setGoogleTag] = useState<string>('号1');
   const [googleKey, setGoogleKey] = useState<string>('');
   const [smartManualFamily, setSmartManualFamily] = useState<string>('auto');
+  const [smartBillingPaid, setSmartBillingPaid] = useState<boolean>(false);
   const [smartCfAccountInput, setSmartCfAccountInput] = useState<string>('');
   const [googleError, setGoogleError] = useState<string>('');
   const [importingGoogle, setImportingGoogle] = useState<boolean>(false);
   const [fixingGroupId, setFixingGroupId] = useState<string>('');
+  const vertexJsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const [rotateTarget, setRotateTarget] = useState<AccountGroup | null>(null);
   const [rotateNewKey, setRotateNewKey] = useState<string>('');
   const [rotateError, setRotateError] = useState<string>('');
   const [rotatingKey, setRotatingKey] = useState<boolean>(false);
+  const [revealedGroupKeys, setRevealedGroupKeys] = useState<Record<string, string>>({});
+  const [revealingGroupId, setRevealingGroupId] = useState<string>('');
+  const [showSmartKeyPlain, setShowSmartKeyPlain] = useState<boolean>(false);
+  const [showRotateKeyPlain, setShowRotateKeyPlain] = useState<boolean>(true);
+  const [loadingRotateKey, setLoadingRotateKey] = useState<boolean>(false);
+  const [showChannelKeyPlain, setShowChannelKeyPlain] = useState<boolean>(false);
+  const [loadingChannelKey, setLoadingChannelKey] = useState<boolean>(false);
 
   const [showBackupModal, setShowBackupModal] = useState<boolean>(false);
   const [exportIncludeSecrets, setExportIncludeSecrets] = useState<boolean>(false);
@@ -577,6 +642,7 @@ export const AiGatewayModal: React.FC<Props> = ({
     setFetchedModels([]);
     setModelFilter('');
     setChannelError('');
+    setShowChannelKeyPlain(false);
     if (preset) {
       setChannelForm({
         ...EMPTY_FORM,
@@ -599,6 +665,7 @@ export const AiGatewayModal: React.FC<Props> = ({
     setFetchedModels([]);
     setModelFilter('');
     setChannelError('');
+    setShowChannelKeyPlain(false);
     const cfMatch = ch.base_url.match(/\/accounts\/([^/]+)\/ai\/v1/i);
     setChannelForm({
       id: ch.id,
@@ -636,6 +703,7 @@ export const AiGatewayModal: React.FC<Props> = ({
       return;
     }
     setGw(data);
+    setRevealedGroupKeys({});
     setShowChannelModal(false);
     onStateChanged();
     showToast(`✅ 已保存渠道【${channelForm.name || channelForm.model}】`);
@@ -691,6 +759,11 @@ export const AiGatewayModal: React.FC<Props> = ({
     const data = await res.json();
     if (res.ok && data.ok) {
       setGw(data);
+      setRevealedGroupKeys((prev) => {
+        const next = { ...prev };
+        delete next[grp.groupId];
+        return next;
+      });
       onStateChanged();
       showToast(`🗑️ 已整号删除【${grp.title}】（共移除 ${data.deletedCount} 个模型）`);
     }
@@ -718,6 +791,12 @@ export const AiGatewayModal: React.FC<Props> = ({
       setGw(data);
       const count = data.updatedCount;
       const title = rotateTarget.title;
+      const oldGroupId = rotateTarget.groupId;
+      setRevealedGroupKeys((prev) => {
+        const next = { ...prev };
+        delete next[oldGroupId];
+        return next;
+      });
       setRotateTarget(null);
       setRotateNewKey('');
       onStateChanged();
@@ -858,6 +937,11 @@ export const AiGatewayModal: React.FC<Props> = ({
         return;
       }
       setGw(data);
+      setRevealedGroupKeys((prev) => {
+        const next = { ...prev };
+        delete next[grp.groupId];
+        return next;
+      });
       onStateChanged();
       showToast(`✨ 已自动将该 Key 纠正为【${data.fixedToName}】（已生成 ${data.added} 个匹配模型）`);
     } finally {
@@ -865,18 +949,138 @@ export const AiGatewayModal: React.FC<Props> = ({
     }
   };
 
+  const handleRevealGroupKey = async (grp: AccountGroup, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (revealedGroupKeys[grp.groupId]) {
+      setRevealedGroupKeys((prev) => {
+        const next = { ...prev };
+        delete next[grp.groupId];
+        return next;
+      });
+      return;
+    }
+    setRevealingGroupId(grp.groupId);
+    try {
+      const res = await fetch('/api/gateway/accounts/reveal-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupId: grp.groupId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setRevealedGroupKeys((prev) => ({ ...prev, [grp.groupId]: data.apiKey || '' }));
+      } else {
+        showToast(`⚠️ ${data.error || '读取密钥失败'}`);
+      }
+    } finally {
+      setRevealingGroupId('');
+    }
+  };
+
+  const openRotateKeyModal = async (grp: AccountGroup) => {
+    setRotateTarget(grp);
+    setRotateNewKey('');
+    setRotateError('');
+    setShowRotateKeyPlain(true);
+    setLoadingRotateKey(true);
+    try {
+      const res = await fetch('/api/gateway/accounts/reveal-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupId: grp.groupId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && typeof data.apiKey === 'string') {
+        setRotateNewKey(data.apiKey);
+      }
+    } catch {}
+    setLoadingRotateKey(false);
+  };
+
+  const handleLoadChannelKey = async () => {
+    if (!channelForm.id) return;
+    setLoadingChannelKey(true);
+    try {
+      const res = await fetch('/api/gateway/accounts/reveal-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelId: channelForm.id }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && typeof data.apiKey === 'string') {
+        setChannelForm((p) => ({ ...p, api_key: data.apiKey }));
+        setShowChannelKeyPlain(true);
+      } else {
+        showToast(`⚠️ ${data.error || '读取原 Key 失败'}`);
+      }
+    } finally {
+      setLoadingChannelKey(false);
+    }
+  };
+
+  const handleToggleGroupBillingTier = async (grp: AccountGroup) => {
+    const nextTier = grp.billingTier === 'paid' ? 'free' : 'paid';
+    const res = await fetch('/api/gateway/accounts/billing-tier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: grp.groupId, billingTier: nextTier }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      setGw(data);
+      onStateChanged();
+      showToast(
+        nextTier === 'paid'
+          ? `💎 已将【${grp.title}】划入付费商业池（不限每日次数）`
+          : `🟢 已将【${grp.title}】切回免费池`
+      );
+    } else {
+      showToast(`⚠️ ${data.error || '切换池类型失败'}`);
+    }
+  };
+
+  const handleUploadVertexJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      setGoogleError('JSON 文件体积过大，请确认选择的是 Google Cloud 服务账号私钥 .json 文件');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const txt = String(reader.result || '').trim();
+      const sa = parseVertexSaJsonClient(txt);
+      if (!sa) {
+        setGoogleError('未识别为有效的 Google Cloud 服务账号 JSON（需包含 type="service_account"、project_id、client_email 与 private_key）');
+        return;
+      }
+      setGoogleKey(txt);
+      setSmartManualFamily('google_vertex');
+      setSmartBillingPaid(true);
+      setGoogleError('');
+      showToast(`✅ 已读取 Vertex 服务账号 JSON：${sa.project_id}`);
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
   const handleImportGoogle7 = async () => {
     setGoogleError('');
     if (!googleKey.trim()) {
-      setGoogleError('请粘贴您的免费平台 API Key');
+      setGoogleError('请粘贴 API Key 或点击上方导入 Google Cloud Vertex .json 文件');
       return;
     }
     const detected = detectKeyProviderClient(googleKey);
-    const chosenFamily = detected ? detected.family : smartManualFamily;
+    const chosenFamily =
+      detected && !(detected.family === 'google_ai_studio' && smartManualFamily === 'google_vertex')
+        ? detected.family
+        : smartManualFamily;
     if (!detected && (!chosenFamily || chosenFamily === 'auto')) {
-      setGoogleError('这把 Key 没有唯一厂商前缀（如 SambaNova / 通用 Key），请在下方点选所属公司后再导入。');
+      setGoogleError('这把 Key 没有唯一厂商前缀（如 Mistral / Cohere / SambaNova），请在下方点选所属公司后再导入。');
       return;
     }
+    const effectiveBillingTier =
+      INHERENTLY_PAID_FAMILIES_CLIENT.has(chosenFamily) || smartBillingPaid ? 'paid' : 'free';
     setImportingGoogle(true);
     try {
       const res = await fetch('/api/gateway/channels/smart-import', {
@@ -886,6 +1090,7 @@ export const AiGatewayModal: React.FC<Props> = ({
           apiKey: googleKey.trim(),
           tag: googleTag.trim(),
           providerFamily: chosenFamily,
+          billingTier: effectiveBillingTier,
           cfAccountId: chosenFamily === 'cloudflare' ? extractCfAccountIdClient(smartCfAccountInput) || smartCfAccountInput.trim() : undefined,
         }),
       });
@@ -898,9 +1103,14 @@ export const AiGatewayModal: React.FC<Props> = ({
       setShowGoogleModal(false);
       setGoogleKey('');
       setSmartManualFamily('auto');
+      setSmartBillingPaid(false);
       setSmartCfAccountInput('');
       onStateChanged();
-      showToast(`⚡ 已自动识别并导入【${data.providerName}】（新增 ${data.added}，更新 ${data.updated} 个模型）`);
+      const tierTag = data.billingTier === 'paid' ? '💎 付费商业池' : '🟢 免费池';
+      const autoVtxHint = data.autoSwitchedToVertex ? '（已自动识别为 Google Cloud Vertex Key）' : '';
+      showToast(
+        `⚡ 已导入【${data.providerName}】→ ${tierTag}${autoVtxHint}（新增 ${data.added}，更新 ${data.updated} 个模型）`
+      );
     } finally {
       setImportingGoogle(false);
     }
@@ -1223,6 +1433,8 @@ export const AiGatewayModal: React.FC<Props> = ({
                         setGoogleKey('');
                         setSmartCfAccountInput('');
                         setSmartManualFamily('auto');
+                        setSmartBillingPaid(false);
+                        setShowSmartKeyPlain(false);
                         setShowGoogleModal(true);
                       }}
                       className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-400 hover:bg-emerald-300 text-navy-950 transition flex items-center gap-1.5 shadow-md"
@@ -1311,6 +1523,83 @@ export const AiGatewayModal: React.FC<Props> = ({
                       <span>{ammo.proxyOfflineMessage}</span>
                     </div>
                   )}
+
+                  {/* 免费 / 付费三档傻瓜调度策略（顺序：免费模式[默认] → 省钱模式 → 效果模式） */}
+                  {(() => {
+                    const currentCostMode: CostMode = gw.settings.costMode || 'free_only';
+                    const modes: { id: CostMode; title: string; badge?: string; desc: string; activeCls: string }[] = [
+                      {
+                        id: 'free_only',
+                        title: '🛡️ 免费模式',
+                        badge: '默认推荐',
+                        desc: '仅使用免费池，彻底锁定不花一分钱',
+                        activeCls: 'bg-emerald-500/15 border-emerald-400/70 text-emerald-200 ring-1 ring-emerald-400/35',
+                      },
+                      {
+                        id: 'free_first',
+                        title: '💰 省钱模式',
+                        desc: '免费优先，免费池耗尽自动切付费保底',
+                        activeCls: 'bg-amber-500/15 border-amber-400/70 text-amber-200 ring-1 ring-amber-400/35',
+                      },
+                      {
+                        id: 'paid_first',
+                        title: '🚀 效果模式',
+                        desc: '付费旗舰优先，免费备用',
+                        activeCls: 'bg-sky-500/15 border-sky-400/70 text-sky-200 ring-1 ring-sky-400/35',
+                      },
+                    ];
+                    return (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                          {modes.map((m) => {
+                            const active = currentCostMode === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                disabled={savingSettings}
+                                onClick={() => {
+                                  if (!active) {
+                                    void patchSettings(
+                                      { costMode: m.id },
+                                      `✅ 已切换为【${m.title}】：${m.desc}`
+                                    );
+                                  }
+                                }}
+                                className={`text-left px-3 py-2.5 rounded-xl border transition ${
+                                  active
+                                    ? m.activeCls
+                                    : 'bg-navy-900/70 border-slate-800 text-slate-300 hover:border-slate-600'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="text-xs font-bold">{m.title}</span>
+                                  {m.badge && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-300 font-semibold">
+                                      {m.badge}
+                                    </span>
+                                  )}
+                                  {active && !m.badge && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 font-semibold">
+                                      当前生效
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] opacity-85 mt-1 leading-snug">{m.desc}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {(ammo.paidLockedByMode || 0) > 0 && (
+                          <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 flex items-center justify-between gap-2">
+                            <span>
+                              🔒 当前处于「🛡️ 免费模式」，已为您安全锁定 <strong>{ammo.paidLockedByMode}</strong> 组付费商业账号（0 扣费）；需要保底或旗舰效果时，点上方「💰 省钱模式」或「🚀 效果模式」即可立即启用。
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                     <div className="md:col-span-5 bg-navy-900/90 border border-slate-800 rounded-xl p-3 space-y-1.5">
@@ -1510,7 +1799,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
                       <Zap className="w-4 h-4 text-amber-400" />
-                      2. 免费算力平台目录
+                      2. 免费 / 付费算力平台目录
                     </h3>
                     <div className="flex items-center gap-2">
                       {gw.channels.length > 0 && (
@@ -1520,6 +1809,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                             setGoogleKey('');
                             setSmartCfAccountInput('');
                             setSmartManualFamily('auto');
+                            setSmartBillingPaid(false);
                             setShowGoogleModal(true);
                           }}
                           className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-navy-950 transition flex items-center gap-1.5 shadow"
@@ -1660,6 +1950,8 @@ export const AiGatewayModal: React.FC<Props> = ({
                                         setGoogleKey('');
                                         setSmartCfAccountInput('');
                                         setSmartManualFamily(p.id);
+                                        setSmartBillingPaid(INHERENTLY_PAID_FAMILIES_CLIENT.has(p.id) || p.id === 'google_vertex');
+                                        setShowSmartKeyPlain(false);
                                         setShowGoogleModal(true);
                                       }
                                     }}
@@ -1760,6 +2052,23 @@ export const AiGatewayModal: React.FC<Props> = ({
                                   <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
                                 )}
                                 <span className="text-xs font-bold text-white">{grp.title}</span>
+                                {!grp.isLocal &&
+                                  (grp.billingTier === 'paid' ? (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-400/50 font-bold">
+                                      💎 付费商业池
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-semibold">
+                                      🟢 免费池
+                                    </span>
+                                  ))}
+                                {!grp.isLocal &&
+                                  grp.billingTier === 'paid' &&
+                                  (gw.settings.costMode || 'free_only') === 'free_only' && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                                      🔒 免费模式已锁定
+                                    </span>
+                                  )}
                                 {renderHealthBadge(grp.healthState)}
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                                   {grp.readyCount}/{grp.channelCount} 模型可用
@@ -1769,8 +2078,25 @@ export const AiGatewayModal: React.FC<Props> = ({
                                     本机免 Key
                                   </span>
                                 ) : grp.apiKeyMasked ? (
-                                  <span className="text-[10px] font-mono text-slate-400">
-                                    Key: {grp.apiKeyMasked}
+                                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                    <span>Key: {grp.apiKeyMasked}</span>
+                                    <button
+                                      type="button"
+                                      disabled={revealingGroupId === grp.groupId}
+                                      onClick={(e) => void handleRevealGroupKey(grp, e)}
+                                      className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center gap-1 font-sans transition"
+                                      title={revealedGroupKeys[grp.groupId] ? '隐藏明文密钥' : '查看或复制完整密钥'}
+                                    >
+                                      {revealedGroupKeys[grp.groupId] ? (
+                                        <>
+                                          <EyeOff className="w-3 h-3" /> 隐藏
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Eye className="w-3 h-3" /> 查看
+                                        </>
+                                      )}
+                                    </button>
                                   </span>
                                 ) : (
                                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">
@@ -1826,15 +2152,44 @@ export const AiGatewayModal: React.FC<Props> = ({
                                 </div>
                               )}
 
+                              {revealedGroupKeys[grp.groupId] && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="mt-1.5 ml-6 p-2 rounded-lg bg-navy-950 border border-slate-700 flex items-center justify-between gap-2"
+                                >
+                                  <code className="text-[11px] font-mono text-mint-300 break-all max-h-20 overflow-y-auto flex-1 select-all">
+                                    {revealedGroupKeys[grp.groupId]}
+                                  </code>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyText(`${grp.title} 密钥`, revealedGroupKeys[grp.groupId])}
+                                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 inline-flex items-center gap-1"
+                                    >
+                                      <Copy className="w-3 h-3" /> 复制
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void openRotateKeyModal(grp)}
+                                      className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 text-[11px] text-amber-200 inline-flex items-center gap-1"
+                                    >
+                                      <Edit3 className="w-3 h-3" /> 编辑
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
                               {grp.keyMismatch && (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
                                   className="mt-1.5 ml-6 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/50 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2"
                                 >
-                                  <span className="flex items-center gap-1.5">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                    识别到这把 Key 属于 <strong className="text-white">{grp.keyMismatch.detectedName}</strong>，但当前误导进了 {grp.keyMismatch.currentName} 分组（调用会 401）
-                                  </span>
+                                  <div className="flex items-start gap-1.5 flex-1 min-w-[220px] leading-relaxed">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                                    <span>
+                                      识别到这把 Key 属于 <strong className="text-white">{grp.keyMismatch.detectedName}</strong>，但当前误导进了 {grp.keyMismatch.currentName} 分组（调用会 401）
+                                    </span>
+                                  </div>
                                   <button
                                     disabled={fixingGroupId === grp.groupId}
                                     onClick={() => void handleFixGroupProvider(grp)}
@@ -1893,15 +2248,24 @@ export const AiGatewayModal: React.FC<Props> = ({
                               </button>
                               {!grp.isLocal && (
                                 <button
-                                  onClick={() => {
-                                    setRotateTarget(grp);
-                                    setRotateNewKey('');
-                                    setRotateError('');
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg text-xs bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500 hover:text-navy-950 transition flex items-center gap-1"
-                                  title="一键替换该账号下全部模型的 API Key"
+                                  onClick={() => void handleToggleGroupBillingTier(grp)}
+                                  className="px-2.5 py-1 rounded-lg text-xs bg-slate-800/80 border border-slate-700 text-slate-200 hover:border-amber-400/60 hover:text-amber-200 transition"
+                                  title={
+                                    grp.billingTier === 'paid'
+                                      ? '切回免费池（受免费模式优先调度）'
+                                      : '划入付费商业池（不限每日次数，按省钱/效果模式调度）'
+                                  }
                                 >
-                                  <KeyRound className="w-3 h-3" /> 更换密钥
+                                  {grp.billingTier === 'paid' ? '切免费池' : '切付费池'}
+                                </button>
+                              )}
+                              {!grp.isLocal && (
+                                <button
+                                  onClick={() => void openRotateKeyModal(grp)}
+                                  className="px-2.5 py-1 rounded-lg text-xs bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500 hover:text-navy-950 transition flex items-center gap-1"
+                                  title="查看、编辑或一键替换该账号下全部模型的 API Key"
+                                >
+                                  <KeyRound className="w-3 h-3" /> 查看/编辑密钥
                                 </button>
                               )}
                               <button
@@ -2272,15 +2636,37 @@ export const AiGatewayModal: React.FC<Props> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-400">
-                  API Key（{channelForm.id ? '留空表示保留原加密 Key 不修改' : '保存后自动 DPAPI 加密 + 自动防重复 Key 检测'}）
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-slate-400">
+                    API Key（{channelForm.id ? '留空表示保留原加密 Key 不修改' : '保存后自动 DPAPI 加密 + 自动防重复 Key 检测'}）
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {channelForm.id && (
+                      <button
+                        type="button"
+                        disabled={loadingChannelKey}
+                        onClick={() => void handleLoadChannelKey()}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-mint-300 inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> {loadingChannelKey ? '读取中...' : '载入原 Key 编辑'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowChannelKeyPlain((v) => !v)}
+                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 inline-flex items-center gap-1"
+                    >
+                      {showChannelKeyPlain ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      {showChannelKeyPlain ? '隐藏' : '明文'}
+                    </button>
+                  </div>
+                </div>
                 <input
-                  type="password"
+                  type={showChannelKeyPlain ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={channelForm.api_key}
                   onChange={(e) => setChannelForm((p) => ({ ...p, api_key: e.target.value }))}
-                  placeholder="粘贴您的免费平台 API Key（自动识别 Google / Groq / Cloudflare / 英伟达 / OpenRouter）"
+                  placeholder="粘贴您的平台 API Key（自动识别 Google / Groq / Cloudflare / 英伟达 / OpenRouter / OpenAI）"
                   className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 text-white font-mono"
                 />
                 {(() => {
@@ -2288,6 +2674,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                   const curFam = getFamilyFromBaseUrlClient(channelForm.base_url);
                   const bundle = det && gw.providerBundles ? gw.providerBundles[det.family] : null;
                   if (!det || !bundle || det.family === curFam) return null;
+                  if (curFam === 'google_vertex' && det.family === 'google_ai_studio') return null;
                   const firstM = bundle.models[0];
                   return (
                     <div className="mt-1.5 p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-200 flex flex-wrap items-center justify-between gap-2">
@@ -2392,19 +2779,30 @@ export const AiGatewayModal: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 子弹窗 B：粘贴 Key 智能识别所属厂商并一键导入 */}
+      {/* 子弹窗 B：粘贴 Key 或导入 Vertex JSON，自动识别免费 / 付费厂商并一键导入 */}
       {showGoogleModal && gw && (() => {
         const smartDetected = detectKeyProviderClient(googleKey);
         const bundles = gw.providerBundles || {};
-        const activeFamily = smartDetected ? smartDetected.family : smartManualFamily !== 'auto' ? smartManualFamily : '';
+        const activeFamily =
+          smartDetected && !(smartDetected.family === 'google_ai_studio' && smartManualFamily === 'google_vertex')
+            ? smartDetected.family
+            : smartManualFamily !== 'auto'
+            ? smartManualFamily
+            : '';
         const activeBundle = activeFamily ? bundles[activeFamily] : null;
+        const isInherentlyPaid = Boolean(activeFamily && INHERENTLY_PAID_FAMILIES_CLIENT.has(activeFamily));
+        const effectivePaid = isInherentlyPaid || smartBillingPaid;
+        const activeModels =
+          activeBundle && effectivePaid && activeBundle.paidModels && activeBundle.paidModels.length > 0
+            ? activeBundle.paidModels
+            : activeBundle?.models || [];
         return (
           <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4">
             <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
               <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-navy-950/60">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <Zap className="w-4 h-4 text-emerald-400" />
-                  极速接入 Key（自动识别厂商与免费模型）
+                  极速接入 Key（自动识别免费 / 付费厂商）
                 </h3>
                 <button onClick={() => setShowGoogleModal(false)} className="text-slate-400 hover:text-white">
                   <X className="w-4 h-4" />
@@ -2417,13 +2815,13 @@ export const AiGatewayModal: React.FC<Props> = ({
                   </div>
                 )}
                 <p className="text-slate-300 leading-relaxed">
-                  直接粘贴纯海外大厂 API Key，系统将根据前缀<strong className="text-mint-300">实时识别所属公司</strong>（Google <code className="text-slate-200">AIza...</code> / Groq <code className="text-slate-200">gsk_...</code> / Cloudflare <code className="text-slate-200">cfut_...</code> / 英伟达 <code className="text-slate-200">nvapi-...</code> / OpenRouter <code className="text-slate-200">sk-or-...</code>），Mistral / Cohere / SambaNova 点选即可导入。
+                  直接粘贴任意纯海外免费或付费 API Key，系统自动识别所属公司与池类型（Google <code className="text-slate-200">AIza...</code> / Google Cloud Vertex <code className="text-slate-200">AQ...</code> 或 <code className="text-slate-200">.json</code> / Groq <code className="text-slate-200">gsk_...</code> / Cloudflare <code className="text-slate-200">cfut_...</code> / OpenAI <code className="text-slate-200">sk-proj-...</code> / xAI <code className="text-slate-200">xai-...</code>）。
                 </p>
 
                 {!smartDetected && smartManualFamily !== 'auto' && activeBundle && (
                   <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-400/40 flex items-center justify-between gap-2">
                     <span className="text-sky-200 font-semibold">
-                      🎯 已预选厂商：{activeBundle.name}（将导入 {activeBundle.models.length} 个纯海外模型）
+                      🎯 已预选厂商：{activeBundle.name}（将导入 {activeModels.length} 个模型）
                     </span>
                     <button
                       type="button"
@@ -2435,35 +2833,129 @@ export const AiGatewayModal: React.FC<Props> = ({
                   </div>
                 )}
 
-                <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400">粘贴 API Key（保存后立即由 Windows DPAPI 硬件用户级加密）</label>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={googleKey}
-                    onChange={(e) => {
-                      setGoogleKey(e.target.value);
-                      setGoogleError('');
-                    }}
-                    placeholder="粘贴 AIza... / gsk_... / cfut_... / nvapi-... / sk-or-... 等任意平台密钥"
-                    className="w-full px-3 py-2 rounded-lg bg-navy-950 border border-slate-700 focus:border-mint-400 text-white font-mono outline-none"
-                  />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-400">
+                      粘贴 API Key（或导入 Vertex 服务账号 .json，二选一即可）
+                    </label>
+                    <input
+                      ref={vertexJsonInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={handleUploadVertexJsonFile}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => vertexJsonInputRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 border border-amber-400/45 text-amber-200 hover:bg-amber-500/25 transition inline-flex items-center gap-1 shrink-0"
+                      title="仅需选择 GCP 下载的 .json 服务账号文件，无需再填文本 Key"
+                    >
+                      <Upload className="w-3 h-3" /> 导入 Vertex .json 文件
+                    </button>
+                  </div>
+                  {smartDetected?.saInfo ? (
+                    <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-400/45 flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-amber-100 truncate font-mono">
+                        🔐 已载入服务账号：{smartDetected.saInfo.client_email}（项目：{smartDetected.saInfo.project_id}）
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGoogleKey('');
+                          setSmartManualFamily('auto');
+                          setSmartBillingPaid(false);
+                        }}
+                        className="text-[11px] text-slate-300 hover:text-white underline shrink-0"
+                      >
+                        清除
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <input
+                        type={showSmartKeyPlain ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={googleKey}
+                        onChange={(e) => {
+                          setGoogleKey(e.target.value);
+                          setGoogleError('');
+                        }}
+                        placeholder="粘贴 AIza... / AQ... / gsk_... / cfut_... / sk-proj-... / 或整段 Vertex JSON"
+                        className="w-full pl-3 pr-9 py-2 rounded-lg bg-navy-950 border border-slate-700 focus:border-mint-400 text-white font-mono outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSmartKeyPlain((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white"
+                        title={showSmartKeyPlain ? '隐藏密钥' : '明文核对刚粘贴的密钥'}
+                      >
+                        {showSmartKeyPlain ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* 实时识别结果卡片 */}
-                {smartDetected && activeBundle ? (
-                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/40 space-y-1.5">
+                {/* 实时识别结果卡片 + 自动分池提示 */}
+                {activeBundle && (smartDetected || smartManualFamily !== 'auto') ? (
+                  <div
+                    className={`p-3 rounded-xl border space-y-2 ${
+                      effectivePaid
+                        ? 'bg-amber-500/10 border-amber-400/45'
+                        : 'bg-emerald-500/10 border-emerald-500/40'
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-emerald-300 font-bold">
-                        ✅ 已自动识别厂商：{activeBundle.name}
+                      <span className={`font-bold ${effectivePaid ? 'text-amber-200' : 'text-emerald-300'}`}>
+                        ✅ 已识别：{activeBundle.name}
                       </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200">
-                        将导入 {activeBundle.models.length} 个模型
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                          effectivePaid
+                            ? 'bg-amber-400/25 text-amber-200'
+                            : 'bg-emerald-500/20 text-emerald-200'
+                        }`}
+                      >
+                        {effectivePaid ? '💎 付费商业池 · 不限次' : '🟢 免费池'} ({activeModels.length} 模型)
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-300 leading-relaxed">
-                      包含模型：{activeBundle.models.map((m) => m.name.replace(/^[^-]+-\s*/, '')).join(' · ')}
+                      包含模型：{activeModels.map((m) => m.name.replace(/^[^-]+-\s*/, '')).join(' · ')}
                     </div>
+
+                    {!isInherentlyPaid && (
+                      <label className="flex items-center gap-2 pt-1.5 border-t border-slate-700/60 cursor-pointer text-[11px] text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={smartBillingPaid}
+                          onChange={(e) => setSmartBillingPaid(e.target.checked)}
+                          className="rounded accent-amber-400"
+                        />
+                        <span>
+                          这把 Key 绑过卡（归入 <strong className="text-amber-300">💎 付费商业池</strong>，解除每日次数封顶）
+                        </span>
+                      </label>
+                    )}
+
+                    {smartDetected?.family === 'google_ai_studio' && (
+                      <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-400">
+                        <span>若这是 Google Cloud 控制台生成的 Vertex 文本 Key：</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (smartManualFamily === 'google_vertex') {
+                              setSmartManualFamily('auto');
+                            } else {
+                              setSmartManualFamily('google_vertex');
+                              setSmartBillingPaid(true);
+                            }
+                          }}
+                          className="text-amber-300 hover:text-amber-200 underline font-semibold shrink-0"
+                        >
+                          {smartManualFamily === 'google_vertex' ? '改回 Google AI Studio' : '按 Vertex AI 接入'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : googleKey.trim().length >= 8 ? (
                   <div className="p-3 rounded-xl bg-navy-950 border border-slate-700 space-y-2">
@@ -2477,6 +2969,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                           type="button"
                           onClick={() => {
                             setSmartManualFamily(b.family);
+                            if (INHERENTLY_PAID_FAMILIES_CLIENT.has(b.family)) setSmartBillingPaid(true);
                             setGoogleError('');
                           }}
                           className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
@@ -2519,7 +3012,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                 })()}
 
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400">账号备注标签（填不同标签如 号1 / 号2 即可多号叠加互不覆盖）</label>
+                  <label className="text-[11px] text-slate-400">账号备注标签（填不同标签如 号1 / 公司付费1 即可多号叠加互不覆盖）</label>
                   <input
                     type="text"
                     value={googleTag}
@@ -2539,12 +3032,16 @@ export const AiGatewayModal: React.FC<Props> = ({
                 <button
                   disabled={importingGoogle}
                   onClick={() => void handleImportGoogle7()}
-                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-navy-950 disabled:opacity-50"
+                  className={`px-4 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50 ${
+                    effectivePaid
+                      ? 'bg-amber-400 hover:bg-amber-300 text-navy-950'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-navy-950'
+                  }`}
                 >
                   {importingGoogle
                     ? '导入中...'
                     : activeBundle
-                    ? `立即导入 ${activeBundle.name} (${activeBundle.models.length} 模型)`
+                    ? `立即导入 ${activeBundle.name} (${activeModels.length} 模型)`
                     : '智能识别并导入'}
                 </button>
               </div>
@@ -2553,14 +3050,14 @@ export const AiGatewayModal: React.FC<Props> = ({
         );
       })()}
 
-      {/* 子弹窗 C：整号一键换 Key */}
+      {/* 子弹窗 C：查看 / 编辑 / 整号一键换 Key */}
       {rotateTarget && (
         <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+          <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-navy-950/60">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-amber-400" />
-                更换账号密钥 — {rotateTarget.title}
+                查看 / 编辑账号密钥 — {rotateTarget.title}
               </h3>
               <button onClick={() => setRotateTarget(null)} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -2573,18 +3070,51 @@ export const AiGatewayModal: React.FC<Props> = ({
                 </div>
               )}
               <p className="text-slate-300">
-                将同步替换该账户名下全部 <strong className="text-mint-300">{rotateTarget.channelCount} 个模型</strong> 的密钥，并自动解除之前的失效/冷却熔断状态。
+                可直接核对、复制或修改当前密钥；保存后将同步更新该账户名下全部 <strong className="text-mint-300">{rotateTarget.channelCount} 个模型</strong> 并自动重置熔断状态。
               </p>
-              <div className="space-y-1">
-                <label className="text-[11px] text-slate-400">新 API Key（当前：{rotateTarget.apiKeyMasked || '未设置'}）</label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={rotateNewKey}
-                  onChange={(e) => setRotateNewKey(e.target.value)}
-                  placeholder="粘贴新的有效 API Key"
-                  className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 text-white font-mono"
-                />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-slate-400">
+                    当前密钥（{loadingRotateKey ? '正在解密载入...' : rotateTarget.apiKeyMasked || '未设置'}）
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {rotateNewKey && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText(`${rotateTarget.title} 密钥`, rotateNewKey)}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 inline-flex items-center gap-1"
+                      >
+                        <Copy className="w-3 h-3" /> 复制
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowRotateKeyPlain((v) => !v)}
+                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 inline-flex items-center gap-1"
+                    >
+                      {showRotateKeyPlain ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      {showRotateKeyPlain ? '隐藏' : '明文'}
+                    </button>
+                  </div>
+                </div>
+                {showRotateKeyPlain ? (
+                  <textarea
+                    rows={rotateNewKey.trim().startsWith('{') ? 5 : 2}
+                    value={rotateNewKey}
+                    onChange={(e) => setRotateNewKey(e.target.value)}
+                    placeholder="粘贴新的有效 API Key 或 Vertex 服务账号 JSON"
+                    className="w-full px-3 py-2 rounded-lg bg-navy-950 border border-slate-700 focus:border-amber-400 text-mint-200 font-mono text-[11px] outline-none break-all"
+                  />
+                ) : (
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={rotateNewKey}
+                    onChange={(e) => setRotateNewKey(e.target.value)}
+                    placeholder="粘贴新的有效 API Key"
+                    className="w-full px-3 py-2 rounded-lg bg-navy-950 border border-slate-700 focus:border-amber-400 text-white font-mono outline-none"
+                  />
+                )}
               </div>
             </div>
             <div className="px-5 py-3 border-t border-slate-800 flex justify-end gap-2 bg-navy-950/60">
@@ -2592,14 +3122,14 @@ export const AiGatewayModal: React.FC<Props> = ({
                 onClick={() => setRotateTarget(null)}
                 className="px-4 py-1.5 rounded-lg text-xs bg-slate-800 text-slate-300"
               >
-                取消
+                关闭
               </button>
               <button
-                disabled={rotatingKey}
+                disabled={rotatingKey || loadingRotateKey}
                 onClick={() => void handleRotateGroupKey()}
                 className="px-4 py-1.5 rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-300 text-navy-950 disabled:opacity-50"
               >
-                {rotatingKey ? '替换中...' : '确认一键替换'}
+                {rotatingKey ? '保存中...' : '保存修改并同步全部模型'}
               </button>
             </div>
           </div>
