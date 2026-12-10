@@ -52,6 +52,7 @@ interface GatewaySettings {
   gatewayApiKey: string;
   aiRoutingMode: AiRoutingMode;
   costMode?: CostMode;
+  externalOutputLang?: string;
   defaultProxy: string;
   requestTimeout: number;
   maxHistoryMessages: number;
@@ -222,6 +223,13 @@ interface GatewayLogItem {
   detail: string;
 }
 
+interface OutputLanguageOption {
+  code: string;
+  label: string;
+  promptName: string;
+  group: 'mode' | 'priority' | 'global';
+}
+
 interface GatewayStatePayload {
   runtime: GatewayRuntime;
   settings: GatewaySettings;
@@ -230,6 +238,7 @@ interface GatewayStatePayload {
     totalRequests: number;
     totalSuccess: number;
     totalFailed: number;
+    languageRewrites?: number;
     readyChannels: number;
     totalChannels: number;
   };
@@ -240,6 +249,7 @@ interface GatewayStatePayload {
   portals: GatewayPortal[];
   presets: ChannelPreset[];
   providerBundles?: Record<string, ProviderBundle>;
+  outputLanguageOptions?: OutputLanguageOption[];
 }
 
 interface Props {
@@ -1775,6 +1785,90 @@ export const AiGatewayModal: React.FC<Props> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* 外部对接回复语言锁（防弱模型被中文规则带偏回中文） */}
+                {(() => {
+                  const langOpts = gw.outputLanguageOptions || [];
+                  const curLang = gw.settings.externalOutputLang || 'off';
+                  const curOpt = langOpts.find((o) => o.code === curLang);
+                  const modeOpts = langOpts.filter((o) => o.group === 'mode');
+                  const prioOpts = langOpts.filter((o) => o.group === 'priority');
+                  const globalOpts = langOpts.filter((o) => o.group === 'global');
+                  const isLocked = curLang !== 'off';
+                  return (
+                    <div
+                      className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3 transition ${
+                        isLocked
+                          ? 'bg-emerald-500/10 border-emerald-400/50'
+                          : 'bg-navy-900 border-slate-800'
+                      }`}
+                    >
+                      <div className="space-y-0.5 flex-1 min-w-[240px]">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-white">
+                          <span>🔒 外部对接回复语言锁（防回中文防火墙）</span>
+                          {isLocked ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/45 font-semibold">
+                              {curLang === 'auto' ? '🤖 智能跟随外语生效中' : `已锁定：${curOpt?.label || curLang}`}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-medium">
+                              已关闭 · 原样透传
+                            </span>
+                          )}
+                          {(gw.summary.languageRewrites || 0) > 0 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-400/45 font-semibold">
+                              🛡️ 今日已拦截改写 {gw.summary.languageRewrites} 次中文
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                          外部软件的中文规则无需改动：选择目标外语后，网关自动注入纯英文强锁；一旦弱模型误吐中文，自动拦截并在后台静默重译为对应外语再返回。
+                        </p>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-2">
+                        <select
+                          disabled={savingSettings}
+                          value={curLang}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            const nextLabel = langOpts.find((o) => o.code === nextVal)?.label || nextVal;
+                            void patchSettings(
+                              { externalOutputLang: nextVal },
+                              nextVal === 'off'
+                                ? '🔓 已关闭外部回复语言锁（恢复 100% 原样透传）'
+                                : nextVal === 'auto'
+                                ? '🤖 已开启智能跟随客户语种 + 中文防火墙'
+                                : `🔒 已强制锁定外部回复语言为【${nextLabel}】（防回中文已生效）`
+                            );
+                          }}
+                          className="px-3 py-2 rounded-xl bg-navy-950 border border-slate-700 focus:border-emerald-400 text-xs font-semibold text-white outline-none min-w-[240px]"
+                        >
+                          <optgroup label="基础模式">
+                            {modeOpts.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="⭐ 优先常用外语（强制锁定）">
+                            {prioOpts.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                🔒 锁定：{o.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="🌍 全球大语种（强制锁定）">
+                            {globalOpts.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                🔒 锁定：{o.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {gw.settings.allowLan && gw.runtime.lanUrls.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">

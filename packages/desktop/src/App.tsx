@@ -462,7 +462,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] font-mono text-slate-400">
-                  v{envInfo?.appVersion || '0.9.2'}
+                  v{envInfo?.appVersion || '0.9.3'}
                 </span>
               </div>
               <div
@@ -703,7 +703,7 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.2'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
+                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.3'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
                   <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300 font-mono">
                     chrome://extensions/
                   </code>{' '}
