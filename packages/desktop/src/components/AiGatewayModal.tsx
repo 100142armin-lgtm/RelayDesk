@@ -213,7 +213,7 @@ interface ChannelPreset {
 interface GatewayLogItem {
   id: string;
   timestamp: number;
-  source: 'external_api' | 'relaydesk_ai' | 'health_test';
+  source: 'external_api' | 'relaydesk_ai' | 'health_test' | 'lang_rewrite';
   channelId: string;
   channelName: string;
   model: string;
@@ -407,7 +407,7 @@ function renderHealthBadge(state: string) {
     case 'model_not_found':
       return (
         <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/40 font-semibold">
-          🚫 模型已下架(404)
+          🚫 模型已下架(404/410)
         </span>
       );
     case 'proxy_offline':
@@ -2541,42 +2541,73 @@ export const AiGatewayModal: React.FC<Props> = ({
                   <div className="text-xs text-slate-500 py-3">暂无调用记录。外部工具、RelayDesk 客服或测延迟请求将在此实时留痕。</div>
                 ) : (
                   <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                    {gw.logs.map((log) => (
-                      <div
-                        key={log.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-800/80 text-[11px]"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-slate-500 font-mono">
-                            {new Date(log.timestamp).toLocaleTimeString()}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded font-semibold ${
-                              log.source === 'external_api'
-                                ? 'bg-sky-500/15 text-sky-300'
+                    {gw.logs.map((log) => {
+                      const isSoftSkip =
+                        !log.ok &&
+                        (log.status === 503 ||
+                          log.status === 529 ||
+                          log.status === 413 ||
+                          (log.detail || '').includes('已 0 冷却') ||
+                          (log.detail || '').includes('高峰拥堵'));
+                      return (
+                        <div
+                          key={log.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-800/80 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-slate-500 font-mono">
+                              {new Date(log.timestamp).toLocaleTimeString()}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-semibold ${
+                                log.source === 'external_api'
+                                  ? 'bg-sky-500/15 text-sky-300'
+                                  : log.source === 'health_test'
+                                  ? 'bg-purple-500/15 text-purple-300'
+                                  : log.source === 'lang_rewrite'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-mint-400/15 text-mint-300'
+                              }`}
+                            >
+                              {log.source === 'external_api'
+                                ? '外部API'
                                 : log.source === 'health_test'
-                                ? 'bg-purple-500/15 text-purple-300'
-                                : 'bg-mint-400/15 text-mint-300'
-                            }`}
-                          >
-                            {log.source === 'external_api'
-                              ? '外部API'
-                              : log.source === 'health_test'
-                              ? '测速'
-                              : 'RelayDesk客服'}
-                          </span>
-                          <span className={log.ok ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                            {log.status}
-                          </span>
-                          <span className="text-white font-medium truncate">{log.channelName}</span>
-                          <span className="text-slate-400 font-mono truncate">{log.model}</span>
+                                ? '测速'
+                                : log.source === 'lang_rewrite'
+                                ? '语言洗稿'
+                                : 'RelayDesk客服'}
+                            </span>
+                            <span
+                              className={
+                                log.ok
+                                  ? 'text-emerald-400 font-bold'
+                                  : isSoftSkip
+                                  ? 'text-amber-400 font-bold'
+                                  : 'text-rose-400 font-bold'
+                              }
+                            >
+                              {log.status}
+                            </span>
+                            <span className="text-white font-medium truncate">{log.channelName}</span>
+                            <span className="text-slate-400 font-mono truncate">{log.model}</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-slate-400">
+                            <span>{log.latencyMs}ms</span>
+                            <span
+                              className={
+                                log.ok
+                                  ? 'text-slate-300'
+                                  : isSoftSkip
+                                  ? 'text-amber-300'
+                                  : 'text-rose-300'
+                              }
+                            >
+                              {log.detail}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2 text-slate-400">
-                          <span>{log.latencyMs}ms</span>
-                          <span className={log.ok ? 'text-slate-300' : 'text-rose-300'}>{log.detail}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
