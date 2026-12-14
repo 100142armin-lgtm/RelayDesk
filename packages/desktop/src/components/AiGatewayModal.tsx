@@ -1822,7 +1822,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                           )}
                         </div>
                         <p className="text-[11px] text-slate-400 leading-relaxed">
-                          外部软件的中文规则无需改动：选择目标外语后，网关自动注入纯英文强锁；一旦弱模型误吐中文，自动拦截并在后台静默重译为对应外语再返回。
+                          外部软件的中文规则无需改动：选择目标外语后仅锁定给客户看的正文（自动放行 JSON、tool_calls 与 tag / &lt;停止聊天&gt; 等流程指令，不卡流程）；若正文漏汉字自动静默重译。
                         </p>
                       </div>
                       <div className="shrink-0 flex items-center gap-2">
