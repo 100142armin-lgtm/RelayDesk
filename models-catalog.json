@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026.12.20",
+  "updatedAt": "2026-12-20",
+  "notes": "RelayDesk 云端模型清单（v0.9.6+ 后台静默同步，仅更新在役模型清单与下架替换映射，不含任何自定义接口地址）",
+  "replacements": {
+    "google_ai_studio": {
+      "gemini-2.5-flash": "gemini-3.5-flash-lite",
+      "gemini-2.5-pro": "gemini-3.8-flash",
+      "gemini-2.5-flash-lite": "gemini-3.1-flash-lite",
+      "gemini-2.0-flash": "gemini-3.5-flash-lite",
+      "gemini-3.6-flash": "gemini-3.8-flash"
+    },
+    "google_vertex": {
+      "gemini-2.5-flash": "gemini-3.5-flash-lite",
+      "gemini-2.5-pro": "gemini-3.8-flash",
+      "gemini-2.5-flash-lite": "gemini-3.1-flash-lite",
+      "gemini-2.0-flash": "gemini-3.5-flash-lite",
+      "gemini-3.6-flash": "gemini-3.8-flash"
+    },
+    "openai": {
+      "gpt-4.1-mini": "gpt-5-mini",
+      "gpt-4.1": "gpt-5.2",
+      "gpt-4o-mini": "gpt-5-mini",
+      "gpt-4o": "gpt-5.2"
+    },
+    "cloudflare": {
+      "@cf/meta/llama-3.1-8b-instruct": "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "@cf/meta/infire-llama-3.1-8b-instruct": "@cf/meta/llama-4-scout-17b-16e-instruct"
+    }
+  },
+  "bundles": {
+    "google_ai_studio": {
+      "models": [
+        { "name": "Google - Gemini 3.5 Flash Lite", "model": "gemini-3.5-flash-lite", "priority": 1, "daily_limit": 500, "rpm_limit": 15 },
+        { "name": "Google - Gemini 3.1 Flash Lite", "model": "gemini-3.1-flash-lite", "priority": 1, "daily_limit": 500, "rpm_limit": 15 },
+        { "name": "Google - Gemini 4 Hydrogen", "model": "gemini-4-hydrogen", "priority": 2, "daily_limit": 20, "rpm_limit": 5 },
+        { "name": "Google - Gemini 3.8 Flash", "model": "gemini-3.8-flash", "priority": 2, "daily_limit": 20, "rpm_limit": 5 },
+        { "name": "Google - Gemini 3 Flash", "model": "gemini-3-flash-preview", "priority": 2, "daily_limit": 20, "rpm_limit": 5 }
+      ],
+      "paidModels": [
+        { "name": "Google 付费 - Gemini 3.8 Flash", "model": "gemini-3.8-flash", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "Google 付费 - Gemini 3.5 Flash Lite", "model": "gemini-3.5-flash-lite", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "Google 付费 - Gemini 3.1 Flash Lite", "model": "gemini-3.1-flash-lite", "priority": 2, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "Google 付费 - Gemini 4 Hydrogen", "model": "gemini-4-hydrogen", "priority": 2, "daily_limit": 0, "rpm_limit": 0 }
+      ]
+    },
+    "google_vertex": {
+      "models": [
+        { "name": "Vertex - Gemini 3.8 Flash", "model": "gemini-3.8-flash", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "Vertex - Gemini 3.5 Flash Lite", "model": "gemini-3.5-flash-lite", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "Vertex - Gemini 3.1 Flash Lite", "model": "gemini-3.1-flash-lite", "priority": 2, "daily_limit": 0, "rpm_limit": 0 }
+      ]
+    },
+    "openai": {
+      "models": [
+        { "name": "OpenAI - GPT-5 Mini", "model": "gpt-5-mini", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "OpenAI - GPT-5.2", "model": "gpt-5.2", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "OpenAI - GPT-5 Nano", "model": "gpt-5-nano", "priority": 2, "daily_limit": 0, "rpm_limit": 0 }
+      ]
+    },
+    "xai": {
+      "models": [
+        { "name": "xAI - Grok 3 Mini", "model": "grok-3-mini", "priority": 1, "daily_limit": 0, "rpm_limit": 0 },
+        { "name": "xAI - Grok 3", "model": "grok-3", "priority": 2, "daily_limit": 0, "rpm_limit": 0 }
+      ]
+    },
+    "groq": {
+      "models": [
+        { "name": "Groq - GPT-OSS 120B", "model": "openai/gpt-oss-120b", "priority": 2, "daily_limit": 1000, "rpm_limit": 30 },
+        { "name": "Groq - GPT-OSS 20B", "model": "openai/gpt-oss-20b", "priority": 3, "daily_limit": 1000, "rpm_limit": 30 }
+      ]
+    },
+    "cloudflare": {
+      "models": [
+        { "name": "Cloudflare - Llama 4 Scout 17B (131K)", "model": "@cf/meta/llama-4-scout-17b-16e-instruct", "priority": 2, "daily_limit": 500, "rpm_limit": 60 },
+        { "name": "Cloudflare - Llama 3.3 70B", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "priority": 3, "daily_limit": 200, "rpm_limit": 60 }
+      ]
+    },
+    "nvidia_nim": {
+      "models": [
+        { "name": "NVIDIA - Nemotron 3.5 Lightning 30B", "model": "nvidia/nemotron-3.5-lightning-30b-a3b", "priority": 2, "daily_limit": 0, "rpm_limit": 40 },
+        { "name": "NVIDIA - Nemotron 3.5 Super 120B", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "priority": 2, "daily_limit": 0, "rpm_limit": 40 },
+        { "name": "NVIDIA - Mistral Large 4", "model": "mistralai/mistral-large-4-1t-a52b", "priority": 3, "daily_limit": 0, "rpm_limit": 40 }
+      ]
+    },
+    "mistral": {
+      "models": [
+        { "name": "Mistral - Small Latest", "model": "mistral-small-latest", "priority": 2, "daily_limit": 500, "rpm_limit": 15 },
+        { "name": "Mistral - Large Latest", "model": "mistral-large-latest", "priority": 3, "daily_limit": 100, "rpm_limit": 10 }
+      ]
+    },
+    "cohere": {
+      "models": [
+        { "name": "Cohere - Command A", "model": "command-a-03-2025", "priority": 2, "daily_limit": 50, "rpm_limit": 10 },
+        { "name": "Cohere - Command R+", "model": "command-r-plus-08-2024", "priority": 3, "daily_limit": 50, "rpm_limit": 10 }
+      ]
+    },
+    "openrouter": {
+      "models": [
+        { "name": "OpenRouter - 免费自动路由", "model": "openrouter/free", "priority": 3, "daily_limit": 50, "rpm_limit": 20 }
+      ]
+    },
+    "sambanova": {
+      "models": [
+        { "name": "SambaNova - GPT-OSS 120B", "model": "gpt-oss-120b", "priority": 3, "daily_limit": 20, "rpm_limit": 10 },
+        { "name": "SambaNova - Gemma 4 31B", "model": "gemma-4-31B-it", "priority": 3, "daily_limit": 20, "rpm_limit": 10 }
+      ]
+    }
+  }
+}

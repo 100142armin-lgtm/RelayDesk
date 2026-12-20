@@ -213,7 +213,7 @@ interface ChannelPreset {
 interface GatewayLogItem {
   id: string;
   timestamp: number;
-  source: 'external_api' | 'relaydesk_ai' | 'health_test' | 'lang_rewrite';
+  source: 'external_api' | 'relaydesk_ai' | 'health_test' | 'health_check' | 'lang_rewrite';
   channelId: string;
   channelName: string;
   model: string;
@@ -250,6 +250,13 @@ interface GatewayStatePayload {
   presets: ChannelPreset[];
   providerBundles?: Record<string, ProviderBundle>;
   outputLanguageOptions?: OutputLanguageOption[];
+  catalog?: {
+    version: string;
+    updatedAt: string;
+    source: string;
+    lastSyncAt: number;
+    lastError?: string;
+  };
 }
 
 interface Props {
@@ -353,6 +360,44 @@ function detectKeyProviderClient(apiKey: string): {
 function extractCfAccountIdClient(raw: string): string {
   const m = String(raw || '').trim().match(/([a-f0-9]{32})/i);
   return m ? m[1].toLowerCase() : '';
+}
+
+async function computeSha256Fingerprint12Client(secret: string): Promise<string> {
+  const s = String(secret || '').trim();
+  if (!s || typeof crypto === 'undefined' || !crypto.subtle) return '';
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 12);
+  } catch {
+    return '';
+  }
+}
+
+function extractTagFromTitleOrNameClient(text: string): string {
+  const m = String(text || '').match(/\[([^\]]{1,24})\]\s*$/);
+  return m ? m[1].trim() : '';
+}
+
+function computeNextAvailableTagClient(groups: AccountGroup[], family: string): string {
+  const used = new Set<string>();
+  for (const g of groups || []) {
+    if (g.isLocal) continue;
+    if (family && family !== 'auto' && g.providerFamily !== family) continue;
+    const t = extractTagFromTitleOrNameClient(g.title);
+    if (t) used.add(t);
+    for (const ch of g.channels || []) {
+      const ct = extractTagFromTitleOrNameClient(ch.name);
+      if (ct) used.add(ct);
+    }
+  }
+  for (let n = 1; n <= 999; n++) {
+    const cand = `号${n}`;
+    if (!used.has(cand)) return cand;
+  }
+  return '号1';
 }
 
 function getFamilyFromBaseUrlClient(baseUrl: string): string {
@@ -466,12 +511,15 @@ export const AiGatewayModal: React.FC<Props> = ({
   // Settings draft
   const [portDraft, setPortDraft] = useState<number>(18178);
   const [proxyDraft, setProxyDraft] = useState<string>('');
-  const [maxHistDraft, setMaxHistDraft] = useState<number>(12);
+  const [maxHistDraft, setMaxHistDraft] = useState<number>(0);
   const [timeoutDraft, setTimeoutDraft] = useState<number>(90);
   const [cd429Draft, setCd429Draft] = useState<number>(65);
   const [cdAuthDraft, setCdAuthDraft] = useState<number>(1800);
   const [cdErrDraft, setCdErrDraft] = useState<number>(45);
   const [retriesDraft, setRetriesDraft] = useState<number>(8);
+  const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [syncingCatalog, setSyncingCatalog] = useState<boolean>(false);
+  const settingsInitializedRef = useRef<boolean>(false);
 
   // Sub-modals
   const [showChannelModal, setShowChannelModal] = useState<boolean>(false);
@@ -483,6 +531,8 @@ export const AiGatewayModal: React.FC<Props> = ({
 
   const [showGoogleModal, setShowGoogleModal] = useState<boolean>(false);
   const [googleTag, setGoogleTag] = useState<string>('号1');
+  const [googleTagManuallyEdited, setGoogleTagManuallyEdited] = useState<boolean>(false);
+  const [smartKeyFp, setSmartKeyFp] = useState<string>('');
   const [googleKey, setGoogleKey] = useState<string>('');
   const [smartManualFamily, setSmartManualFamily] = useState<string>('auto');
   const [smartBillingPaid, setSmartBillingPaid] = useState<boolean>(false);
@@ -528,6 +578,7 @@ export const AiGatewayModal: React.FC<Props> = ({
     setCdAuthDraft(data.settings.cooldownAuthSeconds);
     setCdErrDraft(data.settings.cooldownErrorSeconds);
     setRetriesDraft(data.settings.maxRetriesPerRequest);
+    settingsInitializedRef.current = true;
   };
 
   const fetchState = async (syncDrafts = false) => {
@@ -557,6 +608,118 @@ export const AiGatewayModal: React.FC<Props> = ({
     }, 3500);
     return () => clearInterval(timer);
   }, []);
+
+  // v0.9.6 实时计算刚粘贴 Key 的 SHA-256 指纹（本地毫秒级完成，用于粘贴瞬间秒级排重）
+  useEffect(() => {
+    let cancelled = false;
+    const trimmed = googleKey.trim();
+    if (!showGoogleModal || trimmed.length < 10) {
+      setSmartKeyFp('');
+      return;
+    }
+    void computeSha256Fingerprint12Client(trimmed).then((fp) => {
+      if (!cancelled) setSmartKeyFp(fp);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [googleKey, showGoogleModal]);
+
+  // v0.9.6 识别出厂商后自动顺延备注标签（如已有 号1 自动填 号2，已有 号1/号2 自动填 号3，彻底杜绝忘改标签覆盖旧号）
+  useEffect(() => {
+    if (!showGoogleModal || !gw || googleTagManuallyEdited) return;
+    const detected = detectKeyProviderClient(googleKey);
+    const resolvedFam =
+      detected && !(detected.family === 'google_ai_studio' && smartManualFamily === 'google_vertex')
+        ? detected.family
+        : smartManualFamily !== 'auto'
+        ? smartManualFamily
+        : '';
+    if (!resolvedFam) return;
+    setGoogleTag(computeNextAvailableTagClient(gw.accountGroups || [], resolvedFam));
+  }, [showGoogleModal, googleKey, smartManualFamily, googleTagManuallyEdited, gw?.accountGroups.length]);
+
+  const flushAdvancedSettingsNow = async () => {
+    if (!gw || !settingsInitializedRef.current) return;
+    const s = gw.settings;
+    const dirty =
+      proxyDraft !== (s.defaultProxy || '') ||
+      maxHistDraft !== s.maxHistoryMessages ||
+      timeoutDraft !== s.requestTimeout ||
+      cd429Draft !== s.cooldown429Seconds ||
+      cdAuthDraft !== s.cooldownAuthSeconds ||
+      cdErrDraft !== s.cooldownErrorSeconds ||
+      retriesDraft !== s.maxRetriesPerRequest;
+    if (!dirty) return;
+    setAutoSaveState('saving');
+    try {
+      const res = await fetch('/api/gateway/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          defaultProxy: proxyDraft,
+          maxHistoryMessages: Math.max(0, Math.min(200, Number(maxHistDraft) || 0)),
+          requestTimeout: Math.max(10, Math.min(300, Number(timeoutDraft) || 90)),
+          cooldown429Seconds: Math.max(5, Math.min(3600, Number(cd429Draft) || 65)),
+          cooldownAuthSeconds: Math.max(30, Math.min(86400, Number(cdAuthDraft) || 1800)),
+          cooldownErrorSeconds: Math.max(5, Math.min(3600, Number(cdErrDraft) || 45)),
+          maxRetriesPerRequest: Math.max(1, Math.min(20, Number(retriesDraft) || 8)),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        setGw(data);
+        onStateChanged();
+        setAutoSaveState('saved');
+      } else {
+        setAutoSaveState('idle');
+      }
+    } catch {
+      setAutoSaveState('idle');
+    }
+  };
+
+  // v0.9.6 高级参数修改后 700ms 防抖自动落盘（杜绝改完上下文=0 却忘点「保存参数设置」；端口改完不中途重启，仅失焦或点保存）
+  useEffect(() => {
+    if (!gw || !settingsInitializedRef.current) return;
+    const s = gw.settings;
+    const dirty =
+      proxyDraft !== (s.defaultProxy || '') ||
+      maxHistDraft !== s.maxHistoryMessages ||
+      timeoutDraft !== s.requestTimeout ||
+      cd429Draft !== s.cooldown429Seconds ||
+      cdAuthDraft !== s.cooldownAuthSeconds ||
+      cdErrDraft !== s.cooldownErrorSeconds ||
+      retriesDraft !== s.maxRetriesPerRequest;
+    if (!dirty) return;
+    setAutoSaveState('saving');
+    const t = setTimeout(() => {
+      void flushAdvancedSettingsNow();
+    }, 700);
+    return () => clearTimeout(t);
+  }, [proxyDraft, maxHistDraft, timeoutDraft, cd429Draft, cdAuthDraft, cdErrDraft, retriesDraft]);
+
+  const handleSyncCloudCatalog = async () => {
+    setSyncingCatalog(true);
+    try {
+      const res = await fetch('/api/gateway/catalog/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      });
+      const data = await res.json();
+      if (data && data.channels) setGw(data);
+      if (res.ok && data.ok) {
+        showToast(`☁️ 云端模型清单已同步最新（${data.catalog?.version || 'latest'}，更新 ${data.updatedFamilies || 0} 家厂商）`);
+      } else {
+        showToast(`⚠️ 暂未连上云端清单，当前继续使用本地清单（${data?.error || '网络离线'}）`);
+      }
+    } catch {
+      showToast('⚠️ 无法连接后台服务');
+    } finally {
+      setSyncingCatalog(false);
+    }
+  };
 
   const copyText = async (label: string, text: string) => {
     try {
@@ -1112,14 +1275,19 @@ export const AiGatewayModal: React.FC<Props> = ({
       setGw(data);
       setShowGoogleModal(false);
       setGoogleKey('');
+      setSmartKeyFp('');
+      setGoogleTagManuallyEdited(false);
       setSmartManualFamily('auto');
       setSmartBillingPaid(false);
       setSmartCfAccountInput('');
       onStateChanged();
       const tierTag = data.billingTier === 'paid' ? '💎 付费商业池' : '🟢 免费池';
       const autoVtxHint = data.autoSwitchedToVertex ? '（已自动识别为 Google Cloud Vertex Key）' : '';
+      const renameHint = data.autoRenamedFrom
+        ? `（原标签 ${data.autoRenamedFrom} 已有其他密钥，已自动顺延新建为【${data.assignedTag}】避免覆盖）`
+        : '';
       showToast(
-        `⚡ 已导入【${data.providerName}】→ ${tierTag}${autoVtxHint}（新增 ${data.added}，更新 ${data.updated} 个模型）`
+        `⚡ 已导入【${data.providerName}${data.assignedTag ? ` · ${data.assignedTag}` : ''}】→ ${tierTag}${autoVtxHint}${renameHint}（新增 ${data.added} 个模型）`
       );
     } finally {
       setImportingGoogle(false);
@@ -1441,6 +1609,9 @@ export const AiGatewayModal: React.FC<Props> = ({
                       onClick={() => {
                         setGoogleError('');
                         setGoogleKey('');
+                        setSmartKeyFp('');
+                        setGoogleTagManuallyEdited(false);
+                        setGoogleTag(computeNextAvailableTagClient(gw.accountGroups || [], ''));
                         setSmartCfAccountInput('');
                         setSmartManualFamily('auto');
                         setSmartBillingPaid(false);
@@ -1513,18 +1684,30 @@ export const AiGatewayModal: React.FC<Props> = ({
                         {!localInstalled && hardwareTierLabel ? ` 当前本机体检档位：${hardwareTierLabel}。` : ''}
                       </p>
                     </div>
-                    <button
-                      disabled={verifyingTarget !== ''}
-                      onClick={() => void handleVerifyZeroCost('')}
-                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-mint-400 hover:bg-mint-300 text-navy-950 transition flex items-center gap-1.5 shadow-md disabled:opacity-60 shrink-0"
-                    >
-                      {verifyingTarget === '__ALL__' ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <HeartPulse className="w-3.5 h-3.5" />
-                      )}
-                      {verifyingTarget === '__ALL__' ? '正在批量无损体检...' : '一键全量无损体检'}
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={syncingCatalog}
+                        onClick={() => void handleSyncCloudCatalog()}
+                        className="px-2.5 py-2 rounded-xl text-[11px] font-semibold bg-navy-900 border border-slate-700 hover:border-sky-400/60 text-sky-200 transition flex items-center gap-1 disabled:opacity-50"
+                        title={`当前模型清单版本：${gw.catalog?.version || '内置'}（${gw.catalog?.source === 'cloud' ? '云端最新' : gw.catalog?.source === 'cache' ? '本地缓存' : '内置基线'}），点击立即拉取云端最新模型列表`}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${syncingCatalog ? 'animate-spin' : ''}`} />
+                        {syncingCatalog ? '同步清单中...' : `同步云端清单${gw.catalog?.updatedAt ? ` (${gw.catalog.updatedAt.slice(5)})` : ''}`}
+                      </button>
+                      <button
+                        disabled={verifyingTarget !== ''}
+                        onClick={() => void handleVerifyZeroCost('')}
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-mint-400 hover:bg-mint-300 text-navy-950 transition flex items-center gap-1.5 shadow-md disabled:opacity-60 shrink-0"
+                      >
+                        {verifyingTarget === '__ALL__' ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <HeartPulse className="w-3.5 h-3.5" />
+                        )}
+                        {verifyingTarget === '__ALL__' ? '正在批量无损体检...' : '一键全量无损体检'}
+                      </button>
+                    </div>
                   </div>
 
                   {ammo.proxyOfflineWarning && (
@@ -1901,9 +2084,13 @@ export const AiGatewayModal: React.FC<Props> = ({
                           onClick={() => {
                             setGoogleError('');
                             setGoogleKey('');
+                            setSmartKeyFp('');
+                            setGoogleTagManuallyEdited(false);
+                            setGoogleTag(computeNextAvailableTagClient(gw.accountGroups || [], ''));
                             setSmartCfAccountInput('');
                             setSmartManualFamily('auto');
                             setSmartBillingPaid(false);
+                            setShowSmartKeyPlain(false);
                             setShowGoogleModal(true);
                           }}
                           className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-navy-950 transition flex items-center gap-1.5 shadow"
@@ -2042,6 +2229,9 @@ export const AiGatewayModal: React.FC<Props> = ({
                                       } else {
                                         setGoogleError('');
                                         setGoogleKey('');
+                                        setSmartKeyFp('');
+                                        setGoogleTagManuallyEdited(false);
+                                        setGoogleTag(computeNextAvailableTagClient(gw.accountGroups || [], p.id));
                                         setSmartCfAccountInput('');
                                         setSmartManualFamily(p.id);
                                         setSmartBillingPaid(INHERENTLY_PAID_FAMILIES_CLIENT.has(p.id) || p.id === 'google_vertex');
@@ -2407,9 +2597,19 @@ export const AiGatewayModal: React.FC<Props> = ({
                       4. 高级调度与网络参数
                     </h3>
                     <span className="text-[11px] text-slate-400">
-                      端口 :{portDraft} · 历史保留 {maxHistDraft} 条 · 超时 {timeoutDraft}s
+                      端口 :{portDraft} · {maxHistDraft === 0 ? '历史完整保留 (0=不裁剪)' : `历史保留 ${maxHistDraft} 条`} · 超时 {timeoutDraft}s
                       {proxyDraft ? ` · 代理 ${proxyDraft}` : ''}
                     </span>
+                    {autoSaveState === 'saving' && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/35">
+                        ⏳ 自动保存中...
+                      </span>
+                    )}
+                    {autoSaveState === 'saved' && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
+                        ✅ 已自动保存生效
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     {showAdvancedSettings && (
@@ -2476,13 +2676,14 @@ export const AiGatewayModal: React.FC<Props> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] text-slate-400">上下文保留条数（0=不裁剪，顶部系统规则永不裁剪）</label>
+                      <label className="text-[11px] text-slate-400">上下文保留条数（默认 0=完整保留不裁剪，修改后自动保存）</label>
                       <input
                         type="number"
                         min={0}
-                        max={100}
+                        max={200}
                         value={maxHistDraft}
-                        onChange={(e) => setMaxHistDraft(Number(e.target.value))}
+                        onChange={(e) => setMaxHistDraft(Math.max(0, Math.min(200, Number(e.target.value) || 0)))}
+                        onBlur={() => void flushAdvancedSettingsNow()}
                         className="w-full px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-700 text-white font-mono text-xs focus:border-mint-400 outline-none"
                       />
                     </div>
@@ -2921,6 +3122,26 @@ export const AiGatewayModal: React.FC<Props> = ({
           activeBundle && effectivePaid && activeBundle.paidModels && activeBundle.paidModels.length > 0
             ? activeBundle.paidModels
             : activeBundle?.models || [];
+        // v0.9.6 粘贴瞬间按 SHA-256 指纹排重：无论用户下面填 号1 还是 号3，只要这把 Key 已存在立刻标红拦截！
+        const duplicateGroupMatch = smartKeyFp
+          ? (gw.accountGroups || []).find(
+              (g) =>
+                !g.isLocal &&
+                g.keyFingerprint === smartKeyFp &&
+                (!activeFamily || g.providerFamily === activeFamily)
+            ) || null
+          : null;
+        const nextSuggestedTag = computeNextAvailableTagClient(gw.accountGroups || [], activeFamily);
+        const trimmedTag = googleTag.trim() || '号1';
+        const tagCollidesWithDifferentKey =
+          !duplicateGroupMatch &&
+          Boolean(activeFamily) &&
+          (gw.accountGroups || []).some(
+            (g) =>
+              !g.isLocal &&
+              g.providerFamily === activeFamily &&
+              extractTagFromTitleOrNameClient(g.title) === trimmedTag
+          );
         return (
           <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4">
             <div className="bg-navy-900 border border-slate-700 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
@@ -3136,15 +3357,36 @@ export const AiGatewayModal: React.FC<Props> = ({
                   );
                 })()}
 
+                {duplicateGroupMatch && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/50 text-rose-100 leading-relaxed space-y-1">
+                    <div className="font-bold text-rose-200">
+                      🚫 已按 Key 唯一指纹排重拦截：这把密钥已经添加过了！
+                    </div>
+                    <div className="text-[11px] text-rose-200/90">
+                      当前已在 <strong className="text-white">【{duplicateGroupMatch.title}】</strong> 中生效（即使修改下方备注标签也无法重复导入，避免同 Key 并发翻倍触发 429）。如需查看或更换，请使用该账号卡片上的「查看/编辑密钥」。
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-1">
-                  <label className="text-[11px] text-slate-400">账号备注标签（填不同标签如 号1 / 公司付费1 即可多号叠加互不覆盖）</label>
+                  <label className="text-[11px] text-slate-400">
+                    账号备注标签（已按厂商自动顺延编号，新 Key 绝不覆盖旧号）
+                  </label>
                   <input
                     type="text"
                     value={googleTag}
-                    onChange={(e) => setGoogleTag(e.target.value)}
-                    placeholder="例如 号1"
+                    onChange={(e) => {
+                      setGoogleTag(e.target.value);
+                      setGoogleTagManuallyEdited(true);
+                    }}
+                    placeholder={`例如 ${nextSuggestedTag}`}
                     className="w-full px-3 py-1.5 rounded-lg bg-navy-950 border border-slate-700 text-white"
                   />
+                  {tagCollidesWithDifferentKey && (
+                    <div className="text-[11px] text-sky-300">
+                      ℹ️ 该厂商已存在【{trimmedTag}】，导入时系统会自动顺延新建为 <strong>【{nextSuggestedTag}】</strong>，绝不覆盖正在使用的旧 Key。
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="px-5 py-3 border-t border-slate-800 flex justify-end gap-2 bg-navy-950/60">
@@ -3155,15 +3397,19 @@ export const AiGatewayModal: React.FC<Props> = ({
                   取消
                 </button>
                 <button
-                  disabled={importingGoogle}
+                  disabled={importingGoogle || Boolean(duplicateGroupMatch)}
                   onClick={() => void handleImportGoogle7()}
                   className={`px-4 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50 ${
-                    effectivePaid
+                    duplicateGroupMatch
+                      ? 'bg-rose-500/30 text-rose-200 cursor-not-allowed'
+                      : effectivePaid
                       ? 'bg-amber-400 hover:bg-amber-300 text-navy-950'
                       : 'bg-emerald-500 hover:bg-emerald-400 text-navy-950'
                   }`}
                 >
-                  {importingGoogle
+                  {duplicateGroupMatch
+                    ? '该 Key 已存在（无需重复导入）'
+                    : importingGoogle
                     ? '导入中...'
                     : activeBundle
                     ? `立即导入 ${activeBundle.name} (${activeModels.length} 模型)`
