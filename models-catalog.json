@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "2026.12.20",
-  "updatedAt": "2026-12-20",
+  "catalogVersion": "2026.12.23",
+  "updatedAt": "2026-12-23",
   "notes": "RelayDesk 云端模型清单（v0.9.6+ 后台静默同步，仅更新在役模型清单与下架替换映射，不含任何自定义接口地址）",
   "replacements": {
     "google_ai_studio": {
@@ -79,8 +79,8 @@
     },
     "nvidia_nim": {
       "models": [
-        { "name": "NVIDIA - Nemotron 3.5 Lightning 30B", "model": "nvidia/nemotron-3.5-lightning-30b-a3b", "priority": 2, "daily_limit": 0, "rpm_limit": 40 },
-        { "name": "NVIDIA - Nemotron 3.5 Super 120B", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "priority": 2, "daily_limit": 0, "rpm_limit": 40 },
+        { "name": "NVIDIA - Nemotron 3.5 Lightning 30B", "model": "nvidia/nemotron-3.5-lightning-30b-a3b", "priority": 3, "daily_limit": 0, "rpm_limit": 40 },
+        { "name": "NVIDIA - Nemotron 3.5 Super 120B", "model": "nvidia/nemotron-3.5-super-vl-120b-a12b", "priority": 3, "daily_limit": 0, "rpm_limit": 40 },
         { "name": "NVIDIA - Mistral Large 4", "model": "mistralai/mistral-large-4-1t-a52b", "priority": 3, "daily_limit": 0, "rpm_limit": 40 }
       ]
     },

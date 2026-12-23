@@ -462,7 +462,7 @@ export const App: React.FC = () => {
                   RelayDesk
                 </span>
                 <span className="text-[11px] font-mono text-slate-400">
-                  v{envInfo?.appVersion || '0.9.6'}
+                  v{envInfo?.appVersion || '0.9.7'}
                 </span>
               </div>
               <div
@@ -552,9 +552,14 @@ export const App: React.FC = () => {
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition text-xs shrink-0 ${
                 envInfo?.needsSetup
                   ? 'bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : envInfo?.gatewaySummary?.slowDegradedWarning || envInfo?.gatewaySummary?.p1ExhaustedWarning
+                  ? 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
                   : 'text-slate-200 hover:bg-slate-800/80'
               }`}
-              title="管理多平台免费 AI 算力账号与本地 OpenAI 标准接口共享"
+              title={
+                envInfo?.gatewaySummary?.degradedReason ||
+                '管理多平台免费 AI 算力账号与本地 OpenAI 标准接口共享'
+              }
             >
               <Network className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               <span className="font-semibold">
@@ -566,6 +571,12 @@ export const App: React.FC = () => {
                   {envInfo?.gatewaySummary?.cloudReadyChannels}
                 </span>
               )}
+              {(envInfo?.gatewaySummary?.slowDegradedWarning || envInfo?.gatewaySummary?.p1ExhaustedWarning) &&
+                !envInfo?.needsSetup && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-navy-950 font-bold text-[10px] shrink-0">
+                    {envInfo?.gatewaySummary?.slowDegradedWarning ? '偏慢' : '补主力'}
+                  </span>
+                )}
               {envInfo?.needsSetup && (
                 <span className="px-1.5 py-0.5 rounded-md bg-emerald-400 text-navy-950 font-bold text-[10px] animate-pulse">
                   配Key
@@ -703,7 +714,7 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.6'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
+                  检测到浏览器插件为旧版（v{stats.outdatedPlugins[0].version}，当前主软件为 v{envInfo?.appVersion || '0.9.7'}）。本地插件文件夹已自动更新，请在浏览器打开{' '}
                   <code className="px-1.5 py-0.5 rounded bg-navy-950 text-mint-300 font-mono">
                     chrome://extensions/
                   </code>{' '}

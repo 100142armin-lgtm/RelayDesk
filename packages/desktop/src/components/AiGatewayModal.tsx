@@ -55,6 +55,7 @@ interface GatewaySettings {
   externalOutputLang?: string;
   defaultProxy: string;
   requestTimeout: number;
+  fastFailoverSeconds?: number;
   maxHistoryMessages: number;
   cooldown429Seconds: number;
   cooldownAuthSeconds: number;
@@ -126,6 +127,8 @@ interface GatewayChannel {
   last_status: number;
   last_error: string;
   last_latency_ms: number;
+  ewma_latency_ms?: number;
+  slow_demoted?: boolean;
   health_state: string;
   health_detail: string;
   auth_invalid: boolean;
@@ -153,6 +156,8 @@ interface AccountGroup {
   channelCount: number;
   enabledCount: number;
   readyCount: number;
+  avgLatencyMs?: number;
+  slowDemoted?: boolean;
   lastVerifiedAt: number;
   liveQuota: LiveQuotaInfo | null;
   channels: GatewayChannel[];
@@ -173,6 +178,16 @@ interface AmmoDashboard {
   proxyOfflineAccounts: number;
   proxyOfflineWarning: boolean;
   proxyOfflineMessage: string;
+  p1ConfiguredCount?: number;
+  p1ReadyCount?: number;
+  p1ExhaustedWarning?: boolean;
+  slowDegradedWarning?: boolean;
+  degradedReason?: string;
+  recentAvgLatencyMs?: number;
+  recentAvgPromptTokens?: number;
+  recentMaxPromptTokens?: number;
+  groqSkipCountToday?: number;
+  smartProviderAdvice?: string;
 }
 
 interface PortalGuide {
@@ -513,12 +528,14 @@ export const AiGatewayModal: React.FC<Props> = ({
   const [proxyDraft, setProxyDraft] = useState<string>('');
   const [maxHistDraft, setMaxHistDraft] = useState<number>(0);
   const [timeoutDraft, setTimeoutDraft] = useState<number>(90);
+  const [fastFailoverDraft, setFastFailoverDraft] = useState<number>(25);
   const [cd429Draft, setCd429Draft] = useState<number>(65);
   const [cdAuthDraft, setCdAuthDraft] = useState<number>(1800);
   const [cdErrDraft, setCdErrDraft] = useState<number>(45);
   const [retriesDraft, setRetriesDraft] = useState<number>(8);
   const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [syncingCatalog, setSyncingCatalog] = useState<boolean>(false);
+  const [copyingDiag, setCopyingDiag] = useState<boolean>(false);
   const settingsInitializedRef = useRef<boolean>(false);
 
   // Sub-modals
@@ -574,6 +591,7 @@ export const AiGatewayModal: React.FC<Props> = ({
     setProxyDraft(data.settings.defaultProxy || '');
     setMaxHistDraft(data.settings.maxHistoryMessages);
     setTimeoutDraft(data.settings.requestTimeout);
+    setFastFailoverDraft(data.settings.fastFailoverSeconds ?? 25);
     setCd429Draft(data.settings.cooldown429Seconds);
     setCdAuthDraft(data.settings.cooldownAuthSeconds);
     setCdErrDraft(data.settings.cooldownErrorSeconds);
@@ -646,6 +664,7 @@ export const AiGatewayModal: React.FC<Props> = ({
       proxyDraft !== (s.defaultProxy || '') ||
       maxHistDraft !== s.maxHistoryMessages ||
       timeoutDraft !== s.requestTimeout ||
+      fastFailoverDraft !== (s.fastFailoverSeconds ?? 25) ||
       cd429Draft !== s.cooldown429Seconds ||
       cdAuthDraft !== s.cooldownAuthSeconds ||
       cdErrDraft !== s.cooldownErrorSeconds ||
@@ -660,6 +679,7 @@ export const AiGatewayModal: React.FC<Props> = ({
           defaultProxy: proxyDraft,
           maxHistoryMessages: Math.max(0, Math.min(200, Number(maxHistDraft) || 0)),
           requestTimeout: Math.max(10, Math.min(300, Number(timeoutDraft) || 90)),
+          fastFailoverSeconds: fastFailoverDraft === 0 ? 0 : Math.max(10, Math.min(90, Number(fastFailoverDraft) || 25)),
           cooldown429Seconds: Math.max(5, Math.min(3600, Number(cd429Draft) || 65)),
           cooldownAuthSeconds: Math.max(30, Math.min(86400, Number(cdAuthDraft) || 1800)),
           cooldownErrorSeconds: Math.max(5, Math.min(3600, Number(cdErrDraft) || 45)),
@@ -679,7 +699,7 @@ export const AiGatewayModal: React.FC<Props> = ({
     }
   };
 
-  // v0.9.6 高级参数修改后 700ms 防抖自动落盘（杜绝改完上下文=0 却忘点「保存参数设置」；端口改完不中途重启，仅失焦或点保存）
+  // v0.9.6+ 高级参数修改后 700ms 防抖自动落盘（杜绝改完上下文=0/快切超时却忘点「保存参数设置」；端口改完不中途重启，仅失焦或点保存）
   useEffect(() => {
     if (!gw || !settingsInitializedRef.current) return;
     const s = gw.settings;
@@ -687,6 +707,7 @@ export const AiGatewayModal: React.FC<Props> = ({
       proxyDraft !== (s.defaultProxy || '') ||
       maxHistDraft !== s.maxHistoryMessages ||
       timeoutDraft !== s.requestTimeout ||
+      fastFailoverDraft !== (s.fastFailoverSeconds ?? 25) ||
       cd429Draft !== s.cooldown429Seconds ||
       cdAuthDraft !== s.cooldownAuthSeconds ||
       cdErrDraft !== s.cooldownErrorSeconds ||
@@ -697,7 +718,24 @@ export const AiGatewayModal: React.FC<Props> = ({
       void flushAdvancedSettingsNow();
     }, 700);
     return () => clearTimeout(t);
-  }, [proxyDraft, maxHistDraft, timeoutDraft, cd429Draft, cdAuthDraft, cdErrDraft, retriesDraft]);
+  }, [proxyDraft, maxHistDraft, timeoutDraft, fastFailoverDraft, cd429Draft, cdAuthDraft, cdErrDraft, retriesDraft]);
+
+  const handleCopyDiagnostics = async () => {
+    setCopyingDiag(true);
+    try {
+      const res = await fetch('/api/gateway/diagnostics');
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data?.text) {
+        showToast('⚠️ 生成诊断摘要失败');
+        return;
+      }
+      await copyText('脱敏诊断摘要（零密钥，可直接发群排错）', String(data.text));
+    } catch {
+      showToast('⚠️ 无法连接后台服务');
+    } finally {
+      setCopyingDiag(false);
+    }
+  };
 
   const handleSyncCloudCatalog = async () => {
     setSyncingCatalog(true);
@@ -1551,6 +1589,15 @@ export const AiGatewayModal: React.FC<Props> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              disabled={copyingDiag}
+              onClick={() => void handleCopyDiagnostics()}
+              className="px-2.5 py-1.5 rounded-lg text-xs bg-navy-950 border border-slate-700 text-sky-200 hover:border-sky-400/60 transition flex items-center gap-1 disabled:opacity-50"
+              title="一键复制 100% 不含任何密钥的脱敏运行体检摘要，发群即可 3 秒排错"
+            >
+              <Copy className="w-3.5 h-3.5 text-sky-400" /> {copyingDiag ? '生成中...' : '复制诊断'}
+            </button>
+            <button
               onClick={() => setShowBackupModal(true)}
               className="px-2.5 py-1.5 rounded-lg text-xs bg-navy-950 border border-slate-700 text-slate-200 hover:border-mint-400/60 transition flex items-center gap-1"
             >
@@ -1714,6 +1761,40 @@ export const AiGatewayModal: React.FC<Props> = ({
                     <div className="px-3 py-2 rounded-lg bg-sky-500/15 border border-sky-400/40 text-xs text-sky-200 flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 text-sky-300 shrink-0" />
                       <span>{ammo.proxyOfflineMessage}</span>
+                    </div>
+                  )}
+
+                  {(ammo.p1ExhaustedWarning || ammo.slowDegradedWarning) && ammo.degradedReason && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/50 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span className="leading-relaxed">{ammo.degradedReason}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGoogleError('');
+                          setGoogleKey('');
+                          setSmartKeyFp('');
+                          setGoogleTagManuallyEdited(false);
+                          setGoogleTag(computeNextAvailableTagClient(gw.accountGroups || [], 'google_ai_studio'));
+                          setSmartCfAccountInput('');
+                          setSmartManualFamily('google_ai_studio');
+                          setSmartBillingPaid(false);
+                          setShowSmartKeyPlain(false);
+                          setShowGoogleModal(true);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 font-bold text-[11px] shrink-0 transition"
+                      >
+                        ⚡ 补 1 把免费 Google Key
+                      </button>
+                    </div>
+                  )}
+
+                  {ammo.smartProviderAdvice && (
+                    <div className="px-3 py-1.5 rounded-lg bg-navy-900/90 border border-slate-700/80 text-[11px] text-slate-300 flex items-center gap-2">
+                      <span className="shrink-0">💡</span>
+                      <span className="leading-relaxed">{ammo.smartProviderAdvice}</span>
                     </div>
                   )}
 
@@ -2394,6 +2475,24 @@ export const AiGatewayModal: React.FC<Props> = ({
                                   今日总消耗: <strong className="text-slate-200">{grp.todayRequests}</strong>
                                   {grp.dailyLimit > 0 ? ` / ${grp.dailyLimit}` : ' / 不限日额'}
                                 </span>
+                                {(grp.avgLatencyMs || 0) > 0 && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                                      grp.slowDemoted || (grp.avgLatencyMs || 0) >= 15000
+                                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    }`}
+                                    title={
+                                      grp.slowDemoted
+                                        ? '该通道近期响应偏慢，同优先级内已自动降权让位给更快渠道'
+                                        : '近期实测平均响应耗时'
+                                    }
+                                  >
+                                    {grp.slowDemoted
+                                      ? `🐢 均 ${((grp.avgLatencyMs || 0) / 1000).toFixed(1)}s · 已降权`
+                                      : `⚡ 均 ${((grp.avgLatencyMs || 0) / 1000).toFixed(1)}s`}
+                                  </span>
+                                )}
                                 {grp.liveQuota?.provider === 'openrouter' && (
                                   <span className="text-emerald-300 font-semibold">
                                     OpenRouter 真实余额:{' '}
@@ -2597,7 +2696,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                       4. 高级调度与网络参数
                     </h3>
                     <span className="text-[11px] text-slate-400">
-                      端口 :{portDraft} · {maxHistDraft === 0 ? '历史完整保留 (0=不裁剪)' : `历史保留 ${maxHistDraft} 条`} · 超时 {timeoutDraft}s
+                      端口 :{portDraft} · {maxHistDraft === 0 ? '历史完整保留 (0=不裁剪)' : `历史保留 ${maxHistDraft} 条`} · 快切 {fastFailoverDraft === 0 ? '关' : `${fastFailoverDraft}s`} · 超时 {timeoutDraft}s
                       {proxyDraft ? ` · 代理 ${proxyDraft}` : ''}
                     </span>
                     {autoSaveState === 'saving' && (
@@ -2622,6 +2721,7 @@ export const AiGatewayModal: React.FC<Props> = ({
                               defaultProxy: proxyDraft,
                               maxHistoryMessages: maxHistDraft,
                               requestTimeout: timeoutDraft,
+                              fastFailoverSeconds: fastFailoverDraft,
                               cooldown429Seconds: cd429Draft,
                               cooldownAuthSeconds: cdAuthDraft,
                               cooldownErrorSeconds: cdErrDraft,
@@ -2710,7 +2810,19 @@ export const AiGatewayModal: React.FC<Props> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] text-slate-400">请求超时（秒）</label>
+                      <label className="text-[11px] text-slate-400">慢通道快切超时（秒，默认 25s；有备用渠道时超时即秒切，0=关闭）</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={90}
+                        value={fastFailoverDraft}
+                        onChange={(e) => setFastFailoverDraft(Math.max(0, Math.min(90, Number(e.target.value) || 0)))}
+                        onBlur={() => void flushAdvancedSettingsNow()}
+                        className="w-full px-3 py-1.5 rounded-lg bg-navy-900 border border-slate-700 text-white font-mono text-xs focus:border-mint-400 outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-slate-400">请求总超时（秒）</label>
                       <input
                         type="number"
                         min={10}
