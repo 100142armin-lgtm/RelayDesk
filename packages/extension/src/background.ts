@@ -57,6 +57,9 @@ async function connectGateway() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!sender || sender.id !== chrome.runtime.id) {
+    return false;
+  }
   void (async () => {
     const bId = await getOrCreateBrowserId();
     if (message?.type === 'GET_BROWSER_ID') {

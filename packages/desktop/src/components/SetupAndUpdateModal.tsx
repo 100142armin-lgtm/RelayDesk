@@ -385,7 +385,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                 本地隐私 AI 引擎体检 · 智能模型匹配与热更新中心
               </h2>
               <p className="text-xs text-slate-400">
-                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.9.7'}
+                100% 本地运行不出设备 · 当前软件版本 v{envInfo?.appVersion || '0.9.8'}
               </p>
             </div>
           </div>
@@ -590,8 +590,9 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
                       </span>
                       <a
                         href={
-                          updateInfo?.app?.downloadUrl ||
-                          'https://github.com/100142armin-lgtm/RelayDesk/releases/latest'
+                          updateInfo?.app?.downloadUrl && /^https:\/\//i.test(updateInfo.app.downloadUrl)
+                            ? updateInfo.app.downloadUrl
+                            : 'https://github.com/100142armin-lgtm/RelayDesk/releases/latest'
                         }
                         target="_blank"
                         rel="noreferrer"
@@ -693,7 +694,7 @@ export const SetupAndUpdateModal: React.FC<Props> = ({
               <div className="p-3 rounded-lg bg-navy-900 border border-slate-800 space-y-1.5">
                 <div className="text-slate-400">RelayDesk 工作台软件版本（免删旧包原地热更新）</div>
                 <div className="text-white font-semibold">
-                  当前：v{envInfo?.appVersion || '0.9.7'}
+                  当前：v{envInfo?.appVersion || '0.9.8'}
                   {updateInfo?.app?.latestVersion && (
                     <span className="ml-2 text-slate-400 font-normal">
                       / 在线最新：v{updateInfo.app.latestVersion}

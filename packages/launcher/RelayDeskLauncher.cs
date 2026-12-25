@@ -20,7 +20,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace RelayDeskLauncher {
   static class Program {
-    private const string APP_VERSION = "0.9.7";
+    private const string APP_VERSION = "0.9.8";
     private const string WINDOW_TITLE = "RelayDesk — AI总控指挥台";
     private const string APP_URL = "http://127.0.0.1:5178";
     private const string MUTEX_NAME = "Local\\RelayDesk_SingleInstance_Mutex_v1";
@@ -114,19 +114,26 @@ namespace RelayDeskLauncher {
     static readonly object logLock = new object();
     static long logApproxBytes = 0;
 
+    static string EscapeJsonString(string s) {
+      if (string.IsNullOrEmpty(s)) return "";
+      return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+    }
+
     // ==================== 零黑框原生助手模式（供 server.js 调用，替代 powershell / cmd） ====================
     // RelayDesk.exe 是纯 Windows 图形子系统程序，不会创建任何控制台窗口
-    static int RunHelperMode(string mode) {
+    static int RunHelperMode(string mode, string argPath) {
       try {
         string output = "";
         if (mode == "--gpu-info") {
           output = QueryGpuInfoJson();
         } else {
-          string input;
-          using (Stream stdin = Console.OpenStandardInput())
-          using (MemoryStream ms = new MemoryStream()) {
-            stdin.CopyTo(ms);
-            input = Encoding.UTF8.GetString(ms.ToArray());
+          string input = argPath;
+          if (string.IsNullOrEmpty(input)) {
+            using (Stream stdin = Console.OpenStandardInput())
+            using (MemoryStream ms = new MemoryStream()) {
+              stdin.CopyTo(ms);
+              input = Encoding.UTF8.GetString(ms.ToArray());
+            }
           }
           if (mode == "--dpapi-protect") {
             byte[] enc = ProtectedData.Protect(Encoding.UTF8.GetBytes(input), null, DataProtectionScope.CurrentUser);
@@ -134,6 +141,10 @@ namespace RelayDeskLauncher {
           } else if (mode == "--dpapi-unprotect") {
             byte[] dec = ProtectedData.Unprotect(Convert.FromBase64String(input.Trim()), null, DataProtectionScope.CurrentUser);
             output = Encoding.UTF8.GetString(dec);
+          } else if (mode == "--verify-signature") {
+            string subj;
+            bool valid = VerifyAuthenticodeSignature((input ?? "").Trim(), out subj);
+            output = "{\"ok\":" + (valid ? "true" : "false") + ",\"subject\":\"" + EscapeJsonString(subj) + "\"}";
           } else {
             return 2;
           }
@@ -169,8 +180,8 @@ namespace RelayDeskLauncher {
     [STAThread]
     static int Main(string[] cliArgs) {
       if (cliArgs != null && cliArgs.Length >= 1) {
-        if (cliArgs[0] == "--dpapi-protect" || cliArgs[0] == "--dpapi-unprotect" || cliArgs[0] == "--gpu-info") {
-          return RunHelperMode(cliArgs[0]);
+        if (cliArgs[0] == "--dpapi-protect" || cliArgs[0] == "--dpapi-unprotect" || cliArgs[0] == "--gpu-info" || cliArgs[0] == "--verify-signature") {
+          return RunHelperMode(cliArgs[0], cliArgs.Length >= 2 ? cliArgs[1] : null);
         }
         if (cliArgs[0] == "--apply-update") {
           return RunApplyUpdate(cliArgs);
@@ -836,8 +847,9 @@ namespace RelayDeskLauncher {
       return ok;
     }
 
-    // 使用 Win32 WinVerifyTrust 完整校验 PE 文件哈希与证书链，并确认签名主体为 Microsoft Corporation
-    public static bool VerifyMicrosoftSignature(string exePath) {
+    // 使用 Win32 WinVerifyTrust 完整校验 PE 文件哈希与受信任代码签名证书链
+    public static bool VerifyAuthenticodeSignature(string exePath, out string subject) {
+      subject = "";
       IntPtr fileInfoPtr = IntPtr.Zero;
       try {
         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return false;
@@ -865,8 +877,8 @@ namespace RelayDeskLauncher {
 
         X509Certificate cert = X509Certificate.CreateFromSignedFile(exePath);
         X509Certificate2 cert2 = new X509Certificate2(cert);
-        string subject = cert2.Subject ?? "";
-        return subject.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0;
+        subject = cert2.Subject ?? "";
+        return !string.IsNullOrWhiteSpace(subject);
       } catch {
         return false;
       } finally {
@@ -875,6 +887,13 @@ namespace RelayDeskLauncher {
           Marshal.FreeHGlobal(fileInfoPtr);
         }
       }
+    }
+
+    // 校验微软官方组件数字签名（WinVerifyTrust + Subject 为 Microsoft Corporation）
+    public static bool VerifyMicrosoftSignature(string exePath) {
+      string subject;
+      if (!VerifyAuthenticodeSignature(exePath, out subject)) return false;
+      return subject.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     static void CleanupLegacyLauncherProcesses() {
